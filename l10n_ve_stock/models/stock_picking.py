@@ -262,29 +262,6 @@ class StockPicking(models.Model):
                     manual if manual else total_lines
                 )
 
-    @api.constrains(
-        "company_id",
-        "picking_type_id",
-        "l10n_ve_internal_transfer_reason_id",
-        "state",
-        "sale_id",
-    )
-    def _check_l10n_ve_internal_transfer_reason(self):
-        for picking in self:
-            if picking.state == "draft":
-                continue
-            if picking.company_id.account_fiscal_country_id.code != "VE":
-                continue
-            if not picking._l10n_ve_requires_internal_transfer_reason():
-                continue
-            if not picking.l10n_ve_internal_transfer_reason_id:
-                raise ValidationError(
-                    _(
-                        "En albaranes internos o en entregas sin pedido de venta "
-                        "venezolanos debe indicar el motivo de traslado."
-                    )
-                )
-
     def _l10n_ve_dispatch_needs_manual_pricing(self):
         self.ensure_one()
         if self.sale_id:
