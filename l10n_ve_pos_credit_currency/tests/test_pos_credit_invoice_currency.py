@@ -2,7 +2,7 @@
 
 import random
 import string
-from datetime import timedelta
+from datetime import datetime, time, timedelta
 
 from odoo import fields
 from odoo.exceptions import UserError, ValidationError
@@ -264,14 +264,7 @@ class TestPosCreditInvoiceCurrency(L10nVePosCreditCurrencyCommon):
         )
 
         group = credit_order + cash_order
-        # Exercised through the real invoicing entry point: our
-        # `_prepare_invoice_vals()` resolves (and therefore runs the BR-4
-        # guard) before delegating to `super()`, so the clear UserError is
-        # what the user actually gets, instead of the raw "Expected
-        # singleton" ValueError that `l10n_ve_pos`'s unconditional
-        # `ensure_one()` in `_l10n_ve_pos_refund_origin_journal()` would
-        # otherwise raise first on any multi-order invoice.
-        with self.assertRaises(UserError):
+        with self.assertRaisesRegex(UserError, "mixes orders to be invoiced on credit"):
             self._invoice_order(group)
 
     # -- F12 / defect F1 ---------------------------------------------------
@@ -380,13 +373,28 @@ class TestPosCreditInvoiceCurrency(L10nVePosCreditCurrencyCommon):
         with self.assertRaises(UserError):
             self._invoice_order(order)
 
-    # -- BR-4 / defect F5 ---------------------------------------------------
-    def test_consolidated_billing_blocks_all_credit_group(self):
-        """Multi-order blocking must apply even when every order in the
-        group resolves to the same credit currency and rate (defect F5):
-        before this fix, that specific combination fell through to
-        `super()`, which crashes on `l10n_ve_pos`'s unconditional
-        `ensure_one()`."""
+    # -- BR-4 -------------------------------------------------------------
+    def test_consolidated_billing_allows_all_non_credit_group(self):
+        """Non-credit consolidated POS invoices must not be blocked."""
+        order_a = self._create_pos_order()
+        self._add_payment(
+            order_a, self.cash_payment_method, self._gross(PRODUCT_PRICE)
+        )
+        order_b = self._create_pos_order()
+        self._add_payment(
+            order_b, self.cash_payment_method, self._gross(PRODUCT_PRICE)
+        )
+
+        invoice = self._invoice_order(order_a + order_b)
+        self.assertEqual(invoice.currency_id, self.company_currency)
+        self.assertAlmostEqual(
+            invoice.amount_total_signed, 2 * self._gross(PRODUCT_PRICE), places=2
+        )
+
+    def test_consolidated_billing_allows_homogeneous_credit_group(self):
+        """Consolidated credit orders sharing the same target currency and
+        exchange rate must invoice together in the configured credit currency.
+        """
         order_a = self._create_pos_order()
         self._add_payment(
             order_a, self.pay_later_payment_method, self._gross(PRODUCT_PRICE)
@@ -396,9 +404,70 @@ class TestPosCreditInvoiceCurrency(L10nVePosCreditCurrencyCommon):
             order_b, self.pay_later_payment_method, self._gross(PRODUCT_PRICE)
         )
 
-        group = order_a + order_b
-        with self.assertRaises(UserError):
-            self._invoice_order(group)
+        invoice = self._invoice_order(order_a + order_b)
+        self.assertEqual(invoice.currency_id, self.credit_currency)
+        self.assertAlmostEqual(invoice.invoice_currency_rate, CREDIT_RATE, places=6)
+        self.assertAlmostEqual(
+            invoice.amount_total_signed, 2 * self._gross(PRODUCT_PRICE), places=2
+        )
+        self.assertAlmostEqual(
+            invoice.amount_residual,
+            2 * self._gross(PRODUCT_PRICE) * CREDIT_RATE,
+            places=2,
+        )
+
+    def test_consolidated_billing_blocks_different_rates_group(self):
+        """Credit orders from dates with different exchange rates cannot be
+        merged into a single consolidated invoice."""
+        later_date = self.today + timedelta(days=5)
+        self._create_rate(later_date, 0.04)
+
+        order_a = self._create_pos_order()
+        self._add_payment(
+            order_a, self.pay_later_payment_method, self._gross(PRODUCT_PRICE)
+        )
+        order_b = self._create_pos_order(
+            date_order=datetime.combine(later_date, time(12, 0))
+        )
+        self._add_payment(
+            order_b, self.pay_later_payment_method, self._gross(PRODUCT_PRICE)
+        )
+
+        with self.assertRaisesRegex(UserError, "different exchange rates"):
+            self._invoice_order(order_a + order_b)
+
+    def test_consolidated_billing_blocks_different_currencies_group(self):
+        """Credit orders resolving to different credit currencies cannot be
+        merged into a single consolidated invoice."""
+        other_currency = self._create_currency_without_rate()
+        self._create_rate(self.today, CREDIT_RATE, currency=other_currency)
+        other_config = self.env["pos.config"].create(
+            {
+                "name": "Other Credit Currency POS",
+                "company_id": self.env.company.id,
+                "journal_id": self.company_data["default_journal_sale"].id,
+                "invoice_journal_id": self.company_data["default_journal_sale"].id,
+                "payment_method_ids": [
+                    (6, 0, self.pay_later_payment_method.ids),
+                ],
+                "l10n_ve_pos_credit_invoice_currency_id": other_currency.id,
+            }
+        )
+        other_config.open_ui()
+        other_session = other_config.current_session_id
+
+        order_a = self._create_pos_order()
+        self._add_payment(
+            order_a, self.pay_later_payment_method, self._gross(PRODUCT_PRICE)
+        )
+        order_b = self._create_pos_order()
+        order_b.write({"session_id": other_session.id})
+        self._add_payment(
+            order_b, self.pay_later_payment_method, self._gross(PRODUCT_PRICE)
+        )
+
+        with self.assertRaisesRegex(UserError, "different currencies"):
+            self._invoice_order(order_a + order_b)
 
     # -- AC-4 ----------------------------------------------------------
     def test_mixed_payment_session_closes_without_duplicated_receivable(self):
