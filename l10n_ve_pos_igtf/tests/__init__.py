@@ -1,0 +1,1 @@
+from . import test_pos_igtf_foreign_invoice_currency

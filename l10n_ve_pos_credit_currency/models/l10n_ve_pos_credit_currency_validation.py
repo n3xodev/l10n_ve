@@ -1,6 +1,5 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
-from odoo import _
 from odoo.exceptions import ValidationError
 
 
@@ -20,7 +19,7 @@ def check_l10n_ve_pos_credit_invoice_currency(env, currency, company):
         return
     if not currency.active:
         raise ValidationError(
-            _(
+            env._(
                 "The POS credit invoice currency %(currency)s is archived. "
                 "Activate it or choose a different currency.",
                 currency=currency.display_name,
@@ -39,7 +38,7 @@ def check_l10n_ve_pos_credit_invoice_currency(env, currency, company):
     )
     if not has_rate:
         raise ValidationError(
-            _(
+            env._(
                 "The POS credit invoice currency %(currency)s has no "
                 "exchange rate defined for %(company)s. Add at least one "
                 "rate before selecting it.",

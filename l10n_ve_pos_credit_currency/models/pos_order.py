@@ -1,5 +1,7 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+import math
+
 from odoo import _, models
 from odoo.exceptions import UserError
 
@@ -46,11 +48,8 @@ class PosOrder(models.Model):
         """Currency and rates to reuse when this order refunds an order
         whose invoice currency differs from the order currency (PRD FR-13).
 
-        Must be called on a single order: the len(self) > 1 guard in
-        `_l10n_ve_pos_credit_currency_resolve()` always runs first, so a
-        multi-order consolidated group never reaches this method. It is
-        written defensively regardless, scanning only `self.lines` so one
-        order's refund target can never leak onto another order.
+        Scans only `self.lines` so one order's refund target can never leak
+        onto another order.
 
         If this order's lines refund lines from invoices posted at
         different currencies or rates, raises a clear error instead of
@@ -121,107 +120,121 @@ class PosOrder(models.Model):
         :return: (res.currency, price_rate, invoice_currency_rate) or
             (empty res.currency, 0.0, 0.0).
         """
-        for order in self:
-            config = order.config_id
-            credit_currency = config.l10n_ve_pos_credit_invoice_currency_id
-            if not credit_currency or credit_currency == order.currency_id:
-                # BR-1: a credit currency equal to the order's own currency
-                # changes nothing.
-                continue
-            is_on_credit = any(
-                payment.payment_method_id.type == "pay_later"
-                for payment in order.payment_ids
+        self.ensure_one()
+        config = self.config_id
+        credit_currency = config.l10n_ve_pos_credit_invoice_currency_id
+        if not credit_currency or credit_currency == self.currency_id:
+            # BR-1: a credit currency equal to the order's own currency
+            # changes nothing.
+            return self.env["res.currency"], 0.0, 0.0
+        is_on_credit = any(
+            payment.payment_method_id.type == "pay_later"
+            for payment in self.payment_ids
+        )
+        if not is_on_credit:
+            return self.env["res.currency"], 0.0, 0.0
+        company = self.company_id
+        # Company/user timezone, matching how core computes `invoice_date`
+        # (`invoice_date.astimezone(timezone).date()` in
+        # `pos.order._prepare_invoice_vals`), so the rate date always
+        # matches the invoice date (PRD FR-7/BR-3/AC-6). `date_order` is a
+        # naive UTC datetime, exactly like the `invoice_date` core converts
+        # there.
+        rate_date = self.date_order.astimezone(self.env.tz).date()
+        self._l10n_ve_pos_credit_currency_ensure_rate(
+            credit_currency, company, rate_date
+        )
+        Currency = self.env["res.currency"]
+        price_rate = Currency._get_conversion_rate(
+            self.currency_id, credit_currency, company, rate_date
+        )
+        if self.currency_id == company.currency_id:
+            invoice_currency_rate = price_rate
+        else:
+            invoice_currency_rate = Currency._get_conversion_rate(
+                company.currency_id, credit_currency, company, rate_date
             )
-            if not is_on_credit:
-                continue
-            company = order.company_id
-            # Company/user timezone, matching how core computes
-            # `invoice_date` (`invoice_date.astimezone(timezone).date()` in
-            # `pos.order._prepare_invoice_vals`), so the rate date always
-            # matches the invoice date (PRD FR-7/BR-3/AC-6). `date_order` is
-            # a naive UTC datetime, exactly like the `invoice_date` core
-            # converts there.
-            rate_date = order.date_order.astimezone(self.env.tz).date()
-            order._l10n_ve_pos_credit_currency_ensure_rate(
-                credit_currency, company, rate_date
-            )
-            Currency = self.env["res.currency"]
-            price_rate = Currency._get_conversion_rate(
-                order.currency_id, credit_currency, company, rate_date
-            )
-            if order.currency_id == company.currency_id:
-                invoice_currency_rate = price_rate
-            else:
-                invoice_currency_rate = Currency._get_conversion_rate(
-                    company.currency_id, credit_currency, company, rate_date
-                )
-            return credit_currency, price_rate, invoice_currency_rate
-        return self.env["res.currency"], 0.0, 0.0
+        return credit_currency, price_rate, invoice_currency_rate
+
+    def _l10n_ve_pos_credit_currency_single_target(self):
+        """Resolve the target currency and rates for a single POS order.
+
+        Refund reuse takes precedence over the credit rule so a refund of a
+        foreign-currency credit invoice always uses the original invoice's
+        currency and rate.
+        """
+        self.ensure_one()
+        refund_currency, refund_price_rate, refund_invoice_rate = (
+            self._l10n_ve_pos_credit_currency_refund_target()
+        )
+        if refund_currency:
+            return refund_currency, refund_price_rate, refund_invoice_rate
+        return self._l10n_ve_pos_credit_currency_credit_target()
 
     def _l10n_ve_pos_credit_currency_resolve(self):
         """Resolve the (currency, price_rate, invoice_currency_rate) to
         apply to the invoice of this recordset, or (empty res.currency,
         0.0, 0.0) when the default POS-currency behavior applies.
 
-        The `len(self) > 1` guard (BR-4, defect F5) always runs FIRST, for
-        every branch: `l10n_ve_pos._prepare_invoice_vals()` (called by
-        `super()` afterwards) calls `_l10n_ve_pos_refund_origin_journal()`,
-        which does an unconditional `ensure_one()` and would otherwise raise
-        a raw "Expected singleton" `ValueError` on any multi-order invoice,
-        credit or not. PRD BR-4's stated default is "block with a clear
-        error", so every multi-order group is blocked here, with the most
-        specific message available for why.
+        For consolidated invoicing (`len(self) > 1`, PRD BR-4):
+        - Groups where no order requires a foreign credit/refund currency
+          are left untouched so regular consolidated POS invoicing continues
+          to work.
+        - Groups mixing credit-currency orders with non-credit orders, or
+          credit-currency orders with different target currencies or
+          exchange rates, are blocked with a clear error.
+        - Homogeneous groups where every order resolves to the same target
+          currency and exchange rates are invoiced together in that
+          currency.
         """
-        if len(self) > 1:
-            targets = [
-                order._l10n_ve_pos_credit_currency_credit_target() for order in self
-            ]
-            is_credit = [bool(currency) for currency, *_rates in targets]
-            if any(is_credit) and not all(is_credit):
-                raise UserError(
-                    _(
-                        "This group mixes orders to be invoiced on credit "
-                        "with orders that are not. Invoice them separately."
-                    )
-                )
-            if all(is_credit):
-                currencies = {currency for currency, *_rates in targets}
-                rates = {
-                    (price_rate, invoice_rate)
-                    for _currency, price_rate, invoice_rate in targets
-                }
-                if len(currencies) > 1 or len(rates) > 1:
-                    raise UserError(
-                        _(
-                            "These orders would be invoiced on credit at "
-                            "different exchange rates. Invoice them "
-                            "separately so each one uses its own daily rate."
-                        )
-                    )
+        if not self:
+            return self.env["res.currency"], 0.0, 0.0
+
+        if len(self) == 1:
+            return self._l10n_ve_pos_credit_currency_single_target()
+
+        targets = [
+            order._l10n_ve_pos_credit_currency_single_target() for order in self
+        ]
+        has_target = [bool(currency) for currency, *_rates in targets]
+        if not any(has_target):
+            return self.env["res.currency"], 0.0, 0.0
+        if not all(has_target):
             raise UserError(
                 _(
-                    "Multiple POS orders cannot be invoiced together in a "
-                    "single consolidated invoice by this module. Invoice "
-                    "each order separately."
+                    "This group mixes orders to be invoiced on credit "
+                    "with orders that are not. Invoice them separately."
                 )
             )
-
-        refund_currency, refund_price_rate, refund_invoice_rate = (
-            self._l10n_ve_pos_credit_currency_refund_target()
-        )
-        if refund_currency:
-            return refund_currency, refund_price_rate, refund_invoice_rate
-
-        return self._l10n_ve_pos_credit_currency_credit_target()
+        currencies = {currency for currency, *_rates in targets}
+        if len(currencies) > 1:
+            raise UserError(
+                _(
+                    "These orders would be invoiced on credit in different "
+                    "currencies. Invoice them separately."
+                )
+            )
+        first_currency, first_price_rate, first_invoice_rate = targets[0]
+        if any(
+            not math.isclose(price_rate, first_price_rate, rel_tol=1e-9, abs_tol=1e-12)
+            or not math.isclose(
+                invoice_rate, first_invoice_rate, rel_tol=1e-9, abs_tol=1e-12
+            )
+            for _currency, price_rate, invoice_rate in targets[1:]
+        ):
+            raise UserError(
+                _(
+                    "These orders would be invoiced on credit at different "
+                    "exchange rates. Invoice them separately so each one "
+                    "uses its own daily rate."
+                )
+            )
+        return first_currency, first_price_rate, first_invoice_rate
 
     def _prepare_invoice_vals(self):
-        # Resolve BEFORE calling `super()`. The BR-4 guard inside
-        # `_l10n_ve_pos_credit_currency_resolve()` must reject an invalid
-        # consolidated group with its own clear message before the rest of
-        # the override chain runs: `l10n_ve_pos._prepare_invoice_vals()`
-        # calls `_l10n_ve_pos_refund_origin_journal()`, which does an
-        # unconditional `ensure_one()` and would otherwise raise a raw
-        # "Expected singleton" ValueError first on any multi-order invoice.
+        # Resolve BEFORE calling `super()` so an invalid consolidated group
+        # (mixed credit/non-credit or differing currencies/rates) fails fast
+        # with our clear error before any downstream journal/line work runs.
         currency, price_rate, invoice_currency_rate = (
             self._l10n_ve_pos_credit_currency_resolve()
         )
