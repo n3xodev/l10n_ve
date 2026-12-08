@@ -15,6 +15,9 @@ import { Navbar } from "@point_of_sale/app/components/navbar/navbar";
 import { patch } from "@web/core/utils/patch";
 import { CONNECTION_STATUS } from "@l10n_ve_fiscal_serial/fiscal_connection/fiscal_connection_service";
 import {
+    l10nVeFiscalSerialPosConfigIsFiscalMachine,
+    l10nVeFiscalSerialPosGetConfigFiscalJournal,
+    l10nVeFiscalSerialPosGetConfigFiscalMachineId,
     l10nVeFiscalSerialPosGetFiscalMachineId,
     l10nVeFiscalSerialPosGetInvoiceJournal,
     l10nVeFiscalSerialPosIsFiscalMachine,
@@ -69,7 +72,9 @@ export class PosFiscalMachineSystray extends Component {
     }
 
     async _syncMachineFromJournal({ reconnect = false, machineId = false } = {}) {
-        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos)) {
+        const isOrderFiscal = l10nVeFiscalSerialPosIsFiscalMachine(this.pos);
+        const isConfigFiscal = l10nVeFiscalSerialPosConfigIsFiscalMachine(this.pos);
+        if (!isOrderFiscal && !isConfigFiscal) {
             return false;
         }
         if (!this.connection.state.machines?.length) {
@@ -78,7 +83,9 @@ export class PosFiscalMachineSystray extends Component {
         const targetMachineId =
             Number(machineId) ||
             Number(this.props.fiscalMachineId) ||
-            Number(l10nVeFiscalSerialPosGetFiscalMachineId(this.pos)) ||
+            (isOrderFiscal && Number(l10nVeFiscalSerialPosGetFiscalMachineId(this.pos))) ||
+            (isConfigFiscal &&
+                Number(l10nVeFiscalSerialPosGetConfigFiscalMachineId(this.pos))) ||
             false;
         if (!targetMachineId || !this.connection.setPrimaryMachine) {
             return false;
@@ -148,7 +155,7 @@ export class PosFiscalMachineSystray extends Component {
     }
 
     get invoiceJournalLabel() {
-        const journal = l10nVeFiscalSerialPosGetInvoiceJournal(this.pos);
+        const journal = _posFiscalSystrayJournal(this.pos);
         return journal?.display_name || journal?.name || "";
     }
 
@@ -179,8 +186,15 @@ Navbar.components = {
 function _posFiscalSystrayJournal(pos) {
     void pos.selectedOrderUuid;
     const order = typeof pos.getOrder === "function" ? pos.getOrder() : null;
-    const journal = order?.invoice_journal_id || pos.config?.invoice_journal_id || false;
+    void order?.invoice_journal_id;
+    void order?.l10n_ve_document_mode;
+    const journal = l10nVeFiscalSerialPosIsFiscalMachine(pos, order)
+        ? l10nVeFiscalSerialPosGetInvoiceJournal(pos, order)
+        : l10nVeFiscalSerialPosConfigIsFiscalMachine(pos)
+          ? l10nVeFiscalSerialPosGetConfigFiscalJournal(pos)
+          : false;
     void journal?.id;
+    void journal?.journal_scope;
     void journal?.l10n_ve_emission_medium;
     void journal?.l10n_ve_fiscal_machine_id;
     void journal?.l10n_ve_fiscal_machine_id?.id;
@@ -198,11 +212,17 @@ patch(Navbar.prototype, {
         if (!machine) {
             return false;
         }
-        return typeof machine === "object" ? machine.id : machine;
+        if (Array.isArray(machine)) {
+            return Number(machine[0]) || false;
+        }
+        return typeof machine === "object" ? Number(machine.id) || false : Number(machine) || false;
     },
     get showFiscalMachineSystray() {
         void this.fiscalSystrayJournalId;
         void this.fiscalSystrayMachineId;
-        return l10nVeFiscalSerialPosIsFiscalMachine(this.pos);
+        return (
+            l10nVeFiscalSerialPosIsFiscalMachine(this.pos) ||
+            l10nVeFiscalSerialPosConfigIsFiscalMachine(this.pos)
+        );
     },
 });

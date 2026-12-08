@@ -18,7 +18,7 @@ patch(ReceiptScreen.prototype, {
         );
     },
     get l10nVeShowFiscalReprint() {
-        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos)) {
+        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos, this.currentOrder)) {
             return false;
         }
         return Boolean(l10nVeFiscalSerialPosOrderFiscalNumber(this.currentOrder));

@@ -9,8 +9,9 @@ import { SelectionPopup } from "@point_of_sale/app/components/popups/selection_p
 import { makeAwaitable } from "@point_of_sale/app/utils/make_awaitable_dialog";
 import { l10nVeFiscalSerialExecuteReport } from "@l10n_ve_fiscal_serial/fiscal_serial/fiscal_serial_report";
 import {
+    l10nVeFiscalSerialPosConfigIsFiscalMachine,
+    l10nVeFiscalSerialPosGetConfigFiscalMachineId,
     l10nVeFiscalSerialPosGetFiscalMachineId,
-    l10nVeFiscalSerialPosIsFiscalMachine,
 } from "../../fiscal_serial_pos_print";
 
 function l10nVeFiscalMachineLabel(machine) {
@@ -40,7 +41,7 @@ patch(ClosePosPopup.prototype, {
     },
 
     get l10nVeShowFiscalReports() {
-        return l10nVeFiscalSerialPosIsFiscalMachine(this.pos);
+        return l10nVeFiscalSerialPosConfigIsFiscalMachine(this.pos);
     },
 
     get l10nVeSelectedFiscalMachine() {
@@ -84,6 +85,7 @@ patch(ClosePosPopup.prototype, {
         }
         this.l10nVeFiscalClose.machines = machines;
         const preferredId =
+            Number(l10nVeFiscalSerialPosGetConfigFiscalMachineId(this.pos)) ||
             Number(l10nVeFiscalSerialPosGetFiscalMachineId(this.pos)) ||
             Number(connection.state.machine?.id) ||
             Number(machines[0]?.id) ||

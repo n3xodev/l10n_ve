@@ -19,10 +19,11 @@ function isVenezuelaCompany(pos) {
 
 patch(PaymentScreen.prototype, {
     _l10nVeApplyLocalFiscalPlaceholders() {
-        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos)) {
+        const order = this.currentOrder;
+        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos, order)) {
             return;
         }
-        const placeholders = l10nVeFiscalSerialPosGetNextPlaceholders(this.pos);
+        const placeholders = l10nVeFiscalSerialPosGetNextPlaceholders(this.pos, order);
         if (placeholders.invoice_number) {
             this.l10nVeEmission.next_fiscal_invoice_number = placeholders.invoice_number;
         }
@@ -54,10 +55,10 @@ patch(PaymentScreen.prototype, {
         if (!isVenezuelaCompany(this.pos)) {
             return false;
         }
-        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos)) {
+        const order = this.currentOrder;
+        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos, order)) {
             return false;
         }
-        const order = this.currentOrder;
         if (!order?.isToInvoice()) {
             return false;
         }
@@ -137,10 +138,10 @@ patch(PaymentScreen.prototype, {
 // PaymentScreen component.
 patch(OrderPaymentValidation.prototype, {
     _l10nVeFiscalSerialNeedsPrint() {
-        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos)) {
+        const order = this.order;
+        if (!l10nVeFiscalSerialPosIsFiscalMachine(this.pos, order)) {
             return false;
         }
-        const order = this.order;
         if (!order?.isToInvoice()) {
             return false;
         }
