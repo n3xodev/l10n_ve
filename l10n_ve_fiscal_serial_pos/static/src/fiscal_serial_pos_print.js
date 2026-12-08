@@ -1,58 +1,182 @@
 /** @odoo-module **/
 
 import { _t } from "@web/core/l10n/translation";
+import { ConnectionAbortedError, ConnectionLostError, RPCError } from "@web/core/network/rpc";
 import { createFiscalSerialAuditLogger } from "@l10n_ve_fiscal_serial/fiscal_serial/fiscal_serial_audit";
 import { TfhkaWebSerialTransport } from "@l10n_ve_fiscal_serial/fiscal_serial/tfhka_transport_webserial";
 
-export function l10nVeFiscalSerialPosGetInvoiceJournal(pos) {
-    const order = typeof pos.getOrder === "function" ? pos.getOrder() : null;
-    return order?.invoice_journal_id || pos.config?.invoice_journal_id || false;
+function l10nVeFiscalSerialPosExtractId(recordOrId) {
+    if (!recordOrId) {
+        return false;
+    }
+    if (Array.isArray(recordOrId)) {
+        return Number(recordOrId[0]) || false;
+    }
+    if (typeof recordOrId === "object") {
+        return Number(recordOrId.id) || false;
+    }
+    return Number(recordOrId) || false;
 }
 
-export function l10nVeFiscalSerialPosGetEmissionMedium(pos) {
-    const journal = l10nVeFiscalSerialPosGetInvoiceJournal(pos);
+function l10nVeFiscalSerialPosResolveRecord(pos, modelName, recordOrId) {
+    if (!recordOrId) {
+        return false;
+    }
+    const model = pos?.models?.[modelName];
+    if (Array.isArray(recordOrId)) {
+        const id = Number(recordOrId[0]) || 0;
+        return id ? model?.get?.(id) || false : false;
+    }
+    if (typeof recordOrId === "object") {
+        return recordOrId;
+    }
+    const id = Number(recordOrId) || 0;
+    return id ? model?.get?.(id) || false : false;
+}
+
+function l10nVeFiscalSerialPosResolveOrder(pos, order = null) {
+    return order || (typeof pos?.getOrder === "function" ? pos.getOrder() : null);
+}
+
+function l10nVeFiscalSerialPosIsConnectivityError(error, pos) {
+    if (error instanceof RPCError || error?.name === "RPC_ERROR") {
+        return false;
+    }
     return (
-        journal?.l10n_ve_emission_medium ||
-        pos.config?.l10n_ve_invoice_journal_emission_medium ||
-        ""
+        error instanceof ConnectionLostError ||
+        error instanceof ConnectionAbortedError ||
+        l10nVeFiscalSerialPosIsOffline(pos)
     );
 }
 
-export function l10nVeFiscalSerialPosGetFiscalMachineId(pos) {
-    const journal = l10nVeFiscalSerialPosGetInvoiceJournal(pos);
+export function l10nVeFiscalSerialPosGetInvoiceJournal(pos, order = null) {
+    const targetOrder = l10nVeFiscalSerialPosResolveOrder(pos, order);
+    const orderJournalRef =
+        targetOrder?.invoice_journal_id ?? targetOrder?.raw?.invoice_journal_id;
+    if (orderJournalRef) {
+        return l10nVeFiscalSerialPosResolveRecord(
+            pos,
+            "account.journal",
+            orderJournalRef
+        );
+    }
+    return l10nVeFiscalSerialPosResolveRecord(
+        pos,
+        "account.journal",
+        pos?.config?.invoice_journal_id
+    );
+}
+
+export function l10nVeFiscalSerialPosGetEmissionMedium(pos, order = null) {
+    const targetOrder = l10nVeFiscalSerialPosResolveOrder(pos, order);
+    const isScopeMode =
+        typeof targetOrder?.isL10nVeScopePosMode === "function"
+            ? targetOrder.isL10nVeScopePosMode()
+            : true;
+    if (isScopeMode) {
+        const documentMode =
+            targetOrder?.getL10nVeEffectiveDocumentMode?.() ||
+            targetOrder?.l10n_ve_document_mode ||
+            targetOrder?.raw?.l10n_ve_document_mode;
+        if (documentMode === "receipt") {
+            return "";
+        }
+    }
+    const journal = l10nVeFiscalSerialPosGetInvoiceJournal(pos, targetOrder);
+    if (journal) {
+        const scope = journal.journal_scope || journal.raw?.journal_scope;
+        if (scope === "operativo") {
+            return "";
+        }
+        return (
+            journal.l10n_ve_emission_medium ||
+            journal.raw?.l10n_ve_emission_medium ||
+            ""
+        );
+    }
+    const orderJournalRef =
+        targetOrder?.invoice_journal_id ?? targetOrder?.raw?.invoice_journal_id;
+    if (orderJournalRef) {
+        return "";
+    }
+    return pos?.config?.l10n_ve_invoice_journal_emission_medium || "";
+}
+
+export function l10nVeFiscalSerialPosGetConfigFiscalJournal(pos) {
+    const config = pos?.config;
+    if (!config) {
+        return false;
+    }
+    const fiscalRef =
+        config.l10n_ve_fiscal_invoice_journal_id ??
+        config.raw?.l10n_ve_fiscal_invoice_journal_id;
+    const journalRef = fiscalRef || config.invoice_journal_id;
+    return l10nVeFiscalSerialPosResolveRecord(pos, "account.journal", journalRef);
+}
+
+export function l10nVeFiscalSerialPosGetConfigEmissionMedium(pos) {
+    const journal = l10nVeFiscalSerialPosGetConfigFiscalJournal(pos);
+    if (journal) {
+        const scope = journal.journal_scope || journal.raw?.journal_scope;
+        if (scope === "operativo") {
+            return "";
+        }
+        return (
+            journal.l10n_ve_emission_medium ||
+            journal.raw?.l10n_ve_emission_medium ||
+            ""
+        );
+    }
+    const fiscalRef =
+        pos?.config?.l10n_ve_fiscal_invoice_journal_id ??
+        pos?.config?.raw?.l10n_ve_fiscal_invoice_journal_id;
+    if (fiscalRef) {
+        return "";
+    }
+    return pos?.config?.l10n_ve_invoice_journal_emission_medium || "";
+}
+
+export function l10nVeFiscalSerialPosConfigIsFiscalMachine(pos) {
+    const country =
+        pos?.company?.country_id?.code || pos?.company?.account_fiscal_country_id?.code;
+    return (
+        country === "VE" &&
+        l10nVeFiscalSerialPosGetConfigEmissionMedium(pos) === "fiscal_machine"
+    );
+}
+
+export function l10nVeFiscalSerialPosGetConfigFiscalMachineId(pos) {
+    const journal = l10nVeFiscalSerialPosGetConfigFiscalJournal(pos);
+    return l10nVeFiscalSerialPosExtractId(journal?.l10n_ve_fiscal_machine_id);
+}
+
+export function l10nVeFiscalSerialPosGetFiscalMachineId(pos, order = null) {
+    const journal = l10nVeFiscalSerialPosGetInvoiceJournal(pos, order);
     if (!journal) {
         return false;
     }
-    const machine = journal.l10n_ve_fiscal_machine_id;
-    if (!machine) {
-        return false;
-    }
-    if (typeof machine === "object") {
-        return Number(machine.id) || false;
-    }
-    return Number(machine) || false;
+    return l10nVeFiscalSerialPosExtractId(journal.l10n_ve_fiscal_machine_id);
 }
 
-export function l10nVeFiscalSerialPosIsFiscalMachine(pos) {
+export function l10nVeFiscalSerialPosIsFiscalMachine(pos, order = null) {
     const country =
-        pos.company?.country_id?.code || pos.company?.account_fiscal_country_id?.code;
-    return country === "VE" && l10nVeFiscalSerialPosGetEmissionMedium(pos) === "fiscal_machine";
+        pos?.company?.country_id?.code || pos?.company?.account_fiscal_country_id?.code;
+    return (
+        country === "VE" &&
+        l10nVeFiscalSerialPosGetEmissionMedium(pos, order) === "fiscal_machine"
+    );
 }
 
-export function l10nVeFiscalSerialPosGetFiscalMachine(pos) {
-    const journal = l10nVeFiscalSerialPosGetInvoiceJournal(pos);
-    const machine = journal?.l10n_ve_fiscal_machine_id;
-    if (!machine) {
+export function l10nVeFiscalSerialPosGetFiscalMachine(pos, order = null) {
+    const journal = l10nVeFiscalSerialPosGetInvoiceJournal(pos, order);
+    if (!journal) {
         return false;
     }
-    if (typeof machine === "object") {
-        return machine;
-    }
-    const machineId = Number(machine) || 0;
-    if (!machineId) {
-        return false;
-    }
-    return pos.models?.["l10n.ve.fiscal.machine"]?.get?.(machineId) || false;
+    return l10nVeFiscalSerialPosResolveRecord(
+        pos,
+        "l10n.ve.fiscal.machine",
+        journal.l10n_ve_fiscal_machine_id
+    );
 }
 
 export function l10nVeFiscalSerialPosIncrementCounter(value, minWidth = 8) {
@@ -64,16 +188,16 @@ export function l10nVeFiscalSerialPosIncrementCounter(value, minWidth = 8) {
     return String(Number.parseInt(digits, 10) + 1).padStart(width, "0");
 }
 
-export function l10nVeFiscalSerialPosLastNumberForPlaceholders(pos, machine) {
-    const order = typeof pos.getOrder === "function" ? pos.getOrder() : null;
-    if (Boolean(order?.isRefund)) {
+export function l10nVeFiscalSerialPosLastNumberForPlaceholders(pos, machine, order = null) {
+    const targetOrder = l10nVeFiscalSerialPosResolveOrder(pos, order);
+    if (Boolean(targetOrder?.isRefund)) {
         return machine.last_credit_note_number;
     }
     return machine.last_invoice_number;
 }
 
-export function l10nVeFiscalSerialPosGetNextPlaceholders(pos) {
-    const machine = l10nVeFiscalSerialPosGetFiscalMachine(pos);
+export function l10nVeFiscalSerialPosGetNextPlaceholders(pos, order = null) {
+    const machine = l10nVeFiscalSerialPosGetFiscalMachine(pos, order);
     if (!machine) {
         return {
             serial: false,
@@ -84,7 +208,7 @@ export function l10nVeFiscalSerialPosGetNextPlaceholders(pos) {
     return {
         serial: (machine.registered_serial || "").trim() || false,
         invoice_number: l10nVeFiscalSerialPosIncrementCounter(
-            l10nVeFiscalSerialPosLastNumberForPlaceholders(pos, machine),
+            l10nVeFiscalSerialPosLastNumberForPlaceholders(pos, machine, order),
             8
         ),
         report_z: l10nVeFiscalSerialPosIncrementCounter(
@@ -120,8 +244,8 @@ export function l10nVeFiscalSerialPosPaymentCode(paymentMethod) {
     return paymentMethod?.is_cash_count ? "01" : "02";
 }
 
-export function l10nVeFiscalSerialPosMachineConfig(pos) {
-    const machine = l10nVeFiscalSerialPosGetFiscalMachine(pos);
+export function l10nVeFiscalSerialPosMachineConfig(pos, order = null) {
+    const machine = l10nVeFiscalSerialPosGetFiscalMachine(pos, order);
     if (!machine) {
         return {};
     }
@@ -164,7 +288,12 @@ export function l10nVeFiscalSerialPosOrderFiscalNumber(order) {
 }
 
 export function l10nVeFiscalSerialPosBuildLocalReprintPayload(pos, order) {
-    const machineConfig = l10nVeFiscalSerialPosMachineConfig(pos);
+    if (!l10nVeFiscalSerialPosIsFiscalMachine(pos, order)) {
+        throw new Error(
+            _t("El diario del documento no está configurado como máquina fiscal.")
+        );
+    }
+    const machineConfig = l10nVeFiscalSerialPosMachineConfig(pos, order);
     if (!machineConfig.machine_id) {
         throw new Error(
             _t("El diario de facturación no tiene máquina fiscal configurada.")
@@ -187,10 +316,15 @@ export function l10nVeFiscalSerialPosBuildLocalReprintPayload(pos, order) {
 }
 
 export function l10nVeFiscalSerialPosBuildLocalPayload(pos, order) {
+    if (!l10nVeFiscalSerialPosIsFiscalMachine(pos, order)) {
+        throw new Error(
+            _t("El diario del documento no está configurado como máquina fiscal.")
+        );
+    }
     if (l10nVeFiscalSerialPosOrderFiscalNumber(order)) {
         return l10nVeFiscalSerialPosBuildLocalReprintPayload(pos, order);
     }
-    const machineConfig = l10nVeFiscalSerialPosMachineConfig(pos);
+    const machineConfig = l10nVeFiscalSerialPosMachineConfig(pos, order);
     if (!machineConfig.machine_id) {
         throw new Error(
             _t("El diario de facturación no tiene máquina fiscal configurada.")
@@ -355,8 +489,8 @@ export function l10nVeFiscalSerialPosBuildLocalPayload(pos, order) {
     return payload;
 }
 
-export function l10nVeFiscalSerialPosSyncMachineCounters(pos, response) {
-    const machine = l10nVeFiscalSerialPosGetFiscalMachine(pos);
+export function l10nVeFiscalSerialPosSyncMachineCounters(pos, response, order = null) {
+    const machine = l10nVeFiscalSerialPosGetFiscalMachine(pos, order);
     if (!machine?.update || !response?.data) {
         return;
     }
@@ -364,9 +498,8 @@ export function l10nVeFiscalSerialPosSyncMachineCounters(pos, response) {
     const vals = {};
     const sequence = d.sequence !== undefined && d.sequence !== null ? String(d.sequence) : false;
     if (sequence) {
-        const order = typeof pos.getOrder === "function" ? pos.getOrder() : null;
-        const isRefund =
-            Boolean(order?.isRefund);
+        const targetOrder = l10nVeFiscalSerialPosResolveOrder(pos, order);
+        const isRefund = Boolean(targetOrder?.isRefund);
         if (isRefund) {
             vals.last_credit_note_number = sequence;
         } else {
@@ -421,6 +554,13 @@ export async function l10nVeFiscalSerialPosExecutePrint({
     const orm = env.services.orm;
     const ui = env.services.ui;
 
+    if (order && !l10nVeFiscalSerialPosIsFiscalMachine(pos, order)) {
+        notification.add(
+            _t("El diario del documento no está configurado como máquina fiscal."),
+            { type: "danger" }
+        );
+        return false;
+    }
     if (!fiscalSerial || !connection) {
         notification.add(
             _t("El servicio de máquina fiscal no está disponible en el POS."),
@@ -440,9 +580,15 @@ export async function l10nVeFiscalSerialPosExecutePrint({
 
     const offline = l10nVeFiscalSerialPosIsOffline(pos);
     const hasServerOrder = Boolean(orderId && Number(orderId) > 0);
+    const canFetchServerPayload =
+        !offline &&
+        hasServerOrder &&
+        (!order ||
+            Boolean(order.finalized) ||
+            Boolean(order.raw?.account_move || order.account_move));
     let payload;
     let usedLocalPayload = false;
-    if (!offline && hasServerOrder) {
+    if (canFetchServerPayload) {
         try {
             payload = await pos.data.call(
                 "pos.order",
@@ -450,11 +596,28 @@ export async function l10nVeFiscalSerialPosExecutePrint({
                 [[orderId]]
             );
         } catch (error) {
+            if (!l10nVeFiscalSerialPosIsConnectivityError(error, pos)) {
+                const msg =
+                    error?.data?.message ||
+                    error?.data?.arguments?.[0] ||
+                    error?.message ||
+                    _t("No se pudo preparar la impresión fiscal.");
+                console.error(`${logTag} Error servidor en impresión fiscal POS:`, error);
+                notification.add(msg, { type: "danger" });
+                return false;
+            }
             console.warn(`${logTag} Payload servidor no disponible, usando local.`, error);
             payload = false;
         }
     }
     if (!payload) {
+        if (!l10nVeFiscalSerialPosIsFiscalMachine(pos, order)) {
+            notification.add(
+                _t("El diario del documento no está configurado como máquina fiscal."),
+                { type: "danger" }
+            );
+            return false;
+        }
         try {
             payload = l10nVeFiscalSerialPosBuildLocalPayload(pos, order);
             usedLocalPayload = true;
@@ -558,7 +721,7 @@ export async function l10nVeFiscalSerialPosExecutePrint({
             l10nVeFiscalSerialPosSyncOrderFiscalFields(order, response);
         }
         if (printAction !== "reprint") {
-            l10nVeFiscalSerialPosSyncMachineCounters(pos, response);
+            l10nVeFiscalSerialPosSyncMachineCounters(pos, response, order);
         }
         if (printAction !== "reprint" && !offline && hasServerOrder && !usedLocalPayload) {
             try {

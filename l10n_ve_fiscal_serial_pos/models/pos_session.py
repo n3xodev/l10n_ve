@@ -13,15 +13,33 @@ class PosSession(models.Model):
 
     @api.depends(
         "company_id.account_fiscal_country_id",
+        "config_id",
+        "config_id.invoice_journal_id",
+        "config_id.invoice_journal_id.l10n_ve_emission_medium",
         "config_id.l10n_ve_invoice_journal_emission_medium",
         "state",
     )
     def _compute_l10n_ve_show_fiscal_report_z_button(self):
         for session in self:
+            config = session.config_id
+            fiscal_journal = (
+                getattr(config, "l10n_ve_fiscal_invoice_journal_id", False)
+                or config.invoice_journal_id
+            )
+            is_operativo = (
+                getattr(fiscal_journal, "journal_scope", False) == "operativo"
+                if fiscal_journal
+                else False
+            )
+            emission_medium = (
+                fiscal_journal.l10n_ve_emission_medium
+                if fiscal_journal
+                else config.l10n_ve_invoice_journal_emission_medium
+            )
             session.l10n_ve_show_fiscal_report_z_button = (
                 session.company_id.account_fiscal_country_id.code == "VE"
-                and session.config_id.l10n_ve_invoice_journal_emission_medium
-                == "fiscal_machine"
+                and not is_operativo
+                and emission_medium == "fiscal_machine"
                 and session.state in ("closing_control", "closed")
             )
 

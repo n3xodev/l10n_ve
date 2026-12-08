@@ -24,7 +24,11 @@ class PosConfig(models.Model):
         )
         if not journal:
             journal = self.invoice_journal_id
-        if not journal or journal.l10n_ve_emission_medium != "fiscal_machine":
+        if (
+            not journal
+            or journal.l10n_ve_emission_medium != "fiscal_machine"
+            or getattr(journal, "journal_scope", False) == "operativo"
+        ):
             return data
         machine = journal.l10n_ve_fiscal_machine_id
         if not machine:

@@ -10,7 +10,7 @@ import {
 
 patch(InvoiceButton.prototype, {
     _l10nVeFiscalSerialPosIsFiscalMachine() {
-        return l10nVeFiscalSerialPosIsFiscalMachine(this.pos);
+        return l10nVeFiscalSerialPosIsFiscalMachine(this.pos, this.props.order);
     },
     get commandName() {
         if (!this.props.order) {
@@ -25,7 +25,7 @@ patch(InvoiceButton.prototype, {
             }
             return _t("Print document");
         }
-        return this.isAlreadyInvoiced ? _t("Reprint Invoice") : _t("Invoice");
+        return super.commandName;
     },
     async _invoiceOrder() {
         const order = this.props.order;

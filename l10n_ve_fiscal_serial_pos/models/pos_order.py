@@ -14,7 +14,10 @@ class PosOrder(models.Model):
             raise UserError(_("La orden POS no tiene una factura contable asociada."))
         if move.country_code != "VE":
             raise UserError(_("La impresión fiscal POS solo aplica para documentos VE."))
-        if move.l10n_ve_journal_emission_medium != "fiscal_machine":
+        if (
+            getattr(move.journal_id, "journal_scope", False) == "operativo"
+            or move.l10n_ve_journal_emission_medium != "fiscal_machine"
+        ):
             raise UserError(_("El diario del documento no está configurado como máquina fiscal."))
 
         fiscal_number = move.l10n_ve_invoice_number or self.l10n_ve_pos_fiscal_invoice_number
@@ -44,7 +47,10 @@ class PosOrder(models.Model):
             raise UserError(_("La orden POS no tiene una factura contable asociada."))
         if move.country_code != "VE":
             raise UserError(_("La impresión fiscal POS solo aplica para documentos VE."))
-        if move.l10n_ve_journal_emission_medium != "fiscal_machine":
+        if (
+            getattr(move.journal_id, "journal_scope", False) == "operativo"
+            or move.l10n_ve_journal_emission_medium != "fiscal_machine"
+        ):
             raise UserError(_("El diario del documento no está configurado como máquina fiscal."))
         if move.l10n_ve_invoice_number:
             raise UserError(_("El documento ya tiene número fiscal registrado."))
