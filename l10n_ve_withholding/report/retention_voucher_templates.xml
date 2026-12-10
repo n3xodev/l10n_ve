@@ -541,6 +541,15 @@
                 </div>
             </div>
         </div>
+
+        <!--Coletilla legal-->
+        <div class="container" style="font-size:11px !important; margin-top:15px;">
+            <div class="row">
+                <div class="col-12 text-center">
+                    <p class="mb-0">Este comprobante se emite según lo establecido en el Artículo N° 16 de la Providencia Administrativa N° SNAT/2025/000054 de fecha 02 de julio de 2025, publicada en la Gaceta Oficial N° 43.171 de fecha 16 de julio de 2025.</p>
+                </div>
+            </div>
+        </div>
     </template>
 
     <template id="report_islr_customer">

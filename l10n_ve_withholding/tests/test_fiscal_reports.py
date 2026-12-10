@@ -399,3 +399,35 @@ class TestFiscalReportsArcvAndIvaTxt(L10nVeSeniatCommon):
         self.assertEqual(
             values["get_digits"], self.company.currency_id.decimal_places
         )
+
+    def test_iva_retention_voucher_includes_article_16_legal_notice(self):
+        expected_notice = (
+            "Este comprobante se emite según lo establecido en el Artículo N° 16 "
+            "de la Providencia Administrativa N° SNAT/2025/000054 de fecha 02 de "
+            "julio de 2025, publicada en la Gaceta Oficial N° 43.171 de fecha "
+            "16 de julio de 2025."
+        )
+        bill = self._create_vendor_bill(ref="FAC-ART16-01")
+        iva_retention = self._create_iva_retention(bill, number="2026110021")
+        islr_retention = self.env["account.retention"].create(
+            {
+                "name": "Ret ISLR 2026110022",
+                "type_retention": "islr",
+                "type": "in_invoice",
+                "partner_id": bill.partner_id.id,
+                "date": self.test_date,
+                "date_accounting": self.test_date,
+                "number": "2026110022",
+                "state": "emitted",
+            }
+        )
+
+        iva_html, _ = self.env["ir.actions.report"]._render_qweb_html(
+            "l10n_ve_withholding.retention_voucher_action", iva_retention.ids
+        )
+        islr_html, _ = self.env["ir.actions.report"]._render_qweb_html(
+            "l10n_ve_withholding.retention_voucher_action", islr_retention.ids
+        )
+
+        self.assertIn(expected_notice, iva_html.decode("utf-8"))
+        self.assertNotIn(expected_notice, islr_html.decode("utf-8"))
