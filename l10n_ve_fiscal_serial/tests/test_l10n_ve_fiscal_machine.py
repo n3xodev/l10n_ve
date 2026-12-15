@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+from odoo import Command
 from odoo.exceptions import ValidationError
 from odoo.tests import tagged
 
@@ -105,6 +106,92 @@ class TestL10nVeFiscalMachine(L10nVeSeniatCommon):
                     "serial_port": "USB:9999-9999",
                 }
             )
+
+    def test_apply_port_update_from_detect_non_usb_com_port(self):
+        machine = self.env["l10n.ve.fiscal.machine"].create(
+            {
+                "name": "SRP812 (Z1F0009162)",
+                "company_id": self.env.company.id,
+                "registered_serial": "Z1F0009162",
+                "serial_port": "USB:1111-2222",
+                "webserial_usb_vendor_id": 0x1111,
+                "webserial_usb_product_id": 0x2222,
+                "webserial_usb_serial_number": "OLD-SN",
+            }
+        )
+        result = machine.apply_port_update_from_detect(
+            {
+                "registered_serial": "Z1F0009162",
+                "serial_port": "Web Serial",
+                "webserial_usb_vendor_id": 0,
+                "webserial_usb_product_id": 0,
+                "webserial_usb_serial_number": None,
+                "baudrate": "9600",
+                "parity": "even",
+            }
+        )
+        self.assertEqual(machine.registered_serial, "Z1F0009162")
+        self.assertEqual(machine.serial_port, "Web Serial")
+        self.assertEqual(machine.webserial_usb_vendor_id, 0)
+        self.assertEqual(machine.webserial_usb_product_id, 0)
+        self.assertFalse(machine.webserial_usb_serial_number)
+        self.assertEqual(result["webserial_usb_vendor_id"], 0)
+        self.assertEqual(result["webserial_usb_product_id"], 0)
+        self.assertEqual(result["webserial_usb_serial_number"], "")
+
+    def test_systray_data_cashier_without_seniat_group(self):
+        medium = self.env.ref("l10n_ve_seniat.emission_medium_fiscal_machine")
+        self.env.company.write(
+            {
+                "l10n_ve_emission_medium_ids": [Command.set([medium.id])],
+                "l10n_ve_fiscal_default_payment_method_id": False,
+            }
+        )
+        machine = self.env["l10n.ve.fiscal.machine"].create(
+            {
+                "name": "SRP812 (Z1F0009162)",
+                "company_id": self.env.company.id,
+                "registered_serial": "Z1F0009162",
+                "serial_port": "Web Serial",
+                "webserial_usb_vendor_id": 0,
+                "webserial_usb_product_id": 0,
+                "use_emulator": True,
+            }
+        )
+        journal = self.company_data["default_journal_sale"]
+        self._l10n_ve_configure_journal_fiscal_machine(
+            journal,
+            l10n_ve_fiscal_machine_id=machine.id,
+        )
+        cashier = self.env["res.users"].create(
+            {
+                "name": "POS Cashier No SENIAT",
+                "login": "pos_cashier_no_seniat@example.com",
+                "company_id": self.env.company.id,
+                "company_ids": [Command.set([self.env.company.id])],
+                "group_ids": [Command.set([self.env.ref("base.group_user").id])],
+            }
+        )
+        self.assertFalse(cashier.has_group("l10n_ve_seniat.group_seniat"))
+        self.env.invalidate_all()
+
+        cashier_machine_model = self.env["l10n.ve.fiscal.machine"].with_user(cashier)
+        data = cashier_machine_model.l10n_ve_fiscal_serial_get_systray_data()
+        self.assertTrue(data["visible"])
+        self.assertEqual(data["primary_machine_id"], machine.id)
+        self.assertEqual(len(data["machines"]), 1)
+        self.assertEqual(data["machines"][0]["registered_serial"], "Z1F0009162")
+        self.assertEqual(data["machines"][0]["webserial_usb_vendor_id"], 0)
+        self.assertEqual(data["machines"][0]["webserial_usb_product_id"], 0)
+        self.assertTrue(data["machines"][0]["use_emulator"])
+
+        read_vals = machine.with_user(cashier).read(["name", "registered_serial"])
+        self.assertEqual(read_vals[0]["registered_serial"], "Z1F0009162")
+
+        counters = machine.with_user(cashier).apply_s1_counters(
+            {"daily_closure_counter": "0200"}
+        )
+        self.assertEqual(counters["daily_closure_counter"], "0200")
 
     def test_systray_data_hidden_without_fiscal_machine_medium(self):
         machine_model = self.env["l10n.ve.fiscal.machine"]

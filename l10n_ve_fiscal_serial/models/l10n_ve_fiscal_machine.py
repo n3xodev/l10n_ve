@@ -433,14 +433,22 @@ class L10nVeFiscalMachine(models.Model):
             [("company_id", "=", company.id), ("active", "=", True)],
             order="name, id",
         )
-        journal = self.env["account.journal"].search(
-            [
-                ("company_id", "=", company.id),
-                ("type", "=", "sale"),
-                ("l10n_ve_emission_medium", "=", "fiscal_machine"),
-                ("l10n_ve_fiscal_machine_id", "!=", False),
-            ],
-            limit=1,
+        # base.group_user may lack account.journal read ACL; lookup is scoped to
+        # the caller's company and already-readable machines to pick primary_id.
+        journal = (
+            self.env["account.journal"]
+            .sudo()
+            .search(
+                [
+                    ("company_id", "=", company.id),
+                    ("type", "=", "sale"),
+                    ("l10n_ve_emission_medium", "=", "fiscal_machine"),
+                    ("l10n_ve_fiscal_machine_id", "in", machines.ids),
+                ],
+                limit=1,
+            )
+            if machines
+            else self.env["account.journal"]
         )
         primary = journal.l10n_ve_fiscal_machine_id or machines[:1]
         return {
@@ -462,6 +470,7 @@ class L10nVeFiscalMachine(models.Model):
                     "webserial_usb_serial_number": (
                         machine.webserial_usb_serial_number or ""
                     ),
+                    "use_emulator": bool(machine.use_emulator),
                     "last_connection": fields.Datetime.to_string(
                         machine.last_connection
                     )

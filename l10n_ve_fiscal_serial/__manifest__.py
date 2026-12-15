@@ -47,6 +47,9 @@
             "l10n_ve_fiscal_serial/static/src/systray/fiscal_machine_systray.scss",
             "l10n_ve_fiscal_serial/static/src/systray/fiscal_machine_systray.js",
         ],
+        "web.assets_unit_tests": [
+            "l10n_ve_fiscal_serial/static/tests/*.test.js",
+        ],
     },
     "installable": True,
     "application": False,

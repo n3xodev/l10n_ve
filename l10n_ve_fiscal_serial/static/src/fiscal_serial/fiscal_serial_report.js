@@ -130,6 +130,26 @@ export async function l10nVeFiscalSerialExecuteReport({
         });
         borrowed = true;
         auditLogger.attachDriver(driver);
+        const targetMachine = machine || connection.state.machine || null;
+        const expectedMachineId =
+            Number(targetMachine?.machine_id || targetMachine?.id || 0) || 0;
+        const expectedSerial = String(targetMachine?.registered_serial || "").trim();
+        if (
+            expectedMachineId &&
+            expectedSerial &&
+            typeof fiscalSerial.verifyConnectedFiscalMachine === "function"
+        ) {
+            const verification = await fiscalSerial.verifyConnectedFiscalMachine(
+                driver,
+                { ...targetMachine, machine_id: expectedMachineId },
+                {
+                    parseTfhkaS1StatusResponse: fiscalSerial.parseTfhkaS1StatusResponse,
+                }
+            );
+            if (verification.training_mode || verification.emulator_mode) {
+                notification.add(verification.message, { type: "warning" });
+            }
+        }
         setProgress(50, progressLabel);
         const tfhka = fiscalSerial.createTfhkaFiscalMachine(driver);
         const response = await tfhka.runAction({ action, data: {} });

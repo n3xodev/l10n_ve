@@ -150,6 +150,18 @@ export function l10nVeFiscalSerialPosGetConfigFiscalMachineId(pos) {
     return l10nVeFiscalSerialPosExtractId(journal?.l10n_ve_fiscal_machine_id);
 }
 
+export function l10nVeFiscalSerialPosGetConfigFiscalMachine(pos) {
+    const journal = l10nVeFiscalSerialPosGetConfigFiscalJournal(pos);
+    if (!journal) {
+        return false;
+    }
+    return l10nVeFiscalSerialPosResolveRecord(
+        pos,
+        "l10n.ve.fiscal.machine",
+        journal.l10n_ve_fiscal_machine_id
+    );
+}
+
 export function l10nVeFiscalSerialPosGetFiscalMachineId(pos, order = null) {
     const journal = l10nVeFiscalSerialPosGetInvoiceJournal(pos, order);
     if (!journal) {
