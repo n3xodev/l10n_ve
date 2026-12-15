@@ -8,19 +8,54 @@ import { _t } from "@web/core/l10n/translation";
 import { SelectionPopup } from "@point_of_sale/app/components/popups/selection_popup/selection_popup";
 import { makeAwaitable } from "@point_of_sale/app/utils/make_awaitable_dialog";
 import { l10nVeFiscalSerialExecuteReport } from "@l10n_ve_fiscal_serial/fiscal_serial/fiscal_serial_report";
+import { TfhkaWebSerialTransport } from "@l10n_ve_fiscal_serial/fiscal_serial/tfhka_transport_webserial";
 import {
     l10nVeFiscalSerialPosConfigIsFiscalMachine,
+    l10nVeFiscalSerialPosGetConfigFiscalMachine,
     l10nVeFiscalSerialPosGetConfigFiscalMachineId,
+    l10nVeFiscalSerialPosGetFiscalMachine,
     l10nVeFiscalSerialPosGetFiscalMachineId,
+    l10nVeFiscalSerialPosIsFiscalMachine,
 } from "../../fiscal_serial_pos_print";
 
 function l10nVeFiscalMachineLabel(machine) {
     const name = (machine?.name || "").trim();
     const serial = (machine?.registered_serial || "").trim();
-    if (name && serial && name !== serial) {
+    if (name && serial && !name.toUpperCase().includes(serial.toUpperCase())) {
         return `${name} (${serial})`;
     }
     return name || serial || _t("Máquina fiscal");
+}
+
+function l10nVeNormalizePosMachine(machine) {
+    if (!machine) {
+        return null;
+    }
+    const id = Number(machine.id || machine.machine_id || 0) || 0;
+    if (!id) {
+        return null;
+    }
+    return {
+        id,
+        name: machine.name || "",
+        registered_serial: machine.registered_serial || "",
+        serial_port: machine.serial_port || "",
+        baudrate: machine.baudrate || "9600",
+        parity: machine.parity || "even",
+        webserial_usb_vendor_id: machine.webserial_usb_vendor_id || 0,
+        webserial_usb_product_id: machine.webserial_usb_product_id || 0,
+        webserial_usb_serial_number: machine.webserial_usb_serial_number || "",
+        use_emulator: Boolean(machine.use_emulator),
+    };
+}
+
+function l10nVePosLocalMachines(pos) {
+    const model = pos?.models?.["l10n.ve.fiscal.machine"];
+    const records =
+        (typeof model?.getAll === "function" && model.getAll()) ||
+        (typeof model?.readAll === "function" && model.readAll()) ||
+        [];
+    return records.map(l10nVeNormalizePosMachine).filter(Boolean);
 }
 
 patch(ClosePosPopup.prototype, {
@@ -50,8 +85,14 @@ patch(ClosePosPopup.prototype, {
             return null;
         }
         return (
-            this.l10nVeFiscalClose.machines.find((item) => item.id === machineId) || null
+            this.l10nVeFiscalClose.machines.find(
+                (item) => Number(item.id) === machineId
+            ) || null
         );
+    },
+
+    l10nVeFiscalMachineLabel(machine) {
+        return l10nVeFiscalMachineLabel(machine);
     },
 
     async l10nVeEnsureFiscalMachines() {
@@ -59,7 +100,7 @@ patch(ClosePosPopup.prototype, {
         if (!connection) {
             return;
         }
-        if (!connection.state.machines?.length && connection.loadSystrayData) {
+        if (connection.loadSystrayData) {
             try {
                 await connection.loadSystrayData();
             } catch (error) {
@@ -69,9 +110,21 @@ patch(ClosePosPopup.prototype, {
                 );
             }
         }
+        const isOrderFiscal = l10nVeFiscalSerialPosIsFiscalMachine(this.pos);
+        const preferredMachine = l10nVeNormalizePosMachine(
+            l10nVeFiscalSerialPosGetConfigFiscalMachine(this.pos) ||
+                (isOrderFiscal && l10nVeFiscalSerialPosGetFiscalMachine(this.pos)) ||
+                null
+        );
+        const preferredMachineId =
+            Number(l10nVeFiscalSerialPosGetConfigFiscalMachineId(this.pos)) ||
+            (isOrderFiscal &&
+                Number(l10nVeFiscalSerialPosGetFiscalMachineId(this.pos))) ||
+            Number(preferredMachine?.id) ||
+            0;
         if (connection.refreshAuthorization) {
             try {
-                await connection.refreshAuthorization();
+                await connection.refreshAuthorization({ preferredMachineId });
             } catch (error) {
                 console.warn(
                     "[l10n_ve_fiscal_serial_pos] Cierre: autorización fiscal local falló",
@@ -79,18 +132,28 @@ patch(ClosePosPopup.prototype, {
                 );
             }
         }
-        let machines = [...(connection.state.authorizedMachines || [])];
-        if (!machines.length && connection.state.machines?.length) {
-            machines = [];
-        }
+        const allMachines = connection.state.machines?.length
+            ? connection.state.machines
+            : l10nVePosLocalMachines(this.pos);
+        const openMachine =
+            connection.state.portOpen && connection.state.machine
+                ? connection.state.machine
+                : null;
+        const machines = TfhkaWebSerialTransport.resolveSelectableMachines({
+            authorizedMachines: connection.state.authorizedMachines || [],
+            allMachines,
+            preferredMachine:
+                preferredMachine ||
+                (preferredMachineId ? { id: preferredMachineId } : null),
+            openMachine,
+        });
         this.l10nVeFiscalClose.machines = machines;
         const preferredId =
-            Number(l10nVeFiscalSerialPosGetConfigFiscalMachineId(this.pos)) ||
-            Number(l10nVeFiscalSerialPosGetFiscalMachineId(this.pos)) ||
+            preferredMachineId ||
             Number(connection.state.machine?.id) ||
             Number(machines[0]?.id) ||
             0;
-        const exists = machines.some((item) => item.id === preferredId);
+        const exists = machines.some((item) => Number(item.id) === preferredId);
         this.l10nVeFiscalClose.machineId = exists
             ? preferredId
             : Number(machines[0]?.id) || false;
@@ -133,18 +196,11 @@ patch(ClosePosPopup.prototype, {
     },
 
     async l10nVeResolveReportMachine() {
-        let machine = this.l10nVeSelectedFiscalMachine;
-        if (!machine) {
-            machine = await this.l10nVeSelectFiscalMachine();
+        const machine = this.l10nVeSelectedFiscalMachine;
+        if (machine) {
+            return machine;
         }
-        if (!machine) {
-            this.notification.add(
-                _t("Seleccione la máquina fiscal para imprimir el reporte."),
-                { type: "warning" }
-            );
-            return null;
-        }
-        return machine;
+        return this.l10nVeSelectFiscalMachine();
     },
 
     async l10nVePrintFiscalReport(action) {

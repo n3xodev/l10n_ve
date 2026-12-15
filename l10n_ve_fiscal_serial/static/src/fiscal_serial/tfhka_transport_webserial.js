@@ -108,6 +108,18 @@ export class TfhkaWebSerialTransport {
         return navigator.serial.getPorts();
     }
 
+    static hasMachineUsbIdentity(machine = {}) {
+        const vendorId = Number(machine?.webserial_usb_vendor_id || 0) || 0;
+        const productId = Number(machine?.webserial_usb_product_id || 0) || 0;
+        const serialNumber = String(machine?.webserial_usb_serial_number || "").trim();
+        return Boolean(vendorId || productId || serialNumber);
+    }
+
+    static hasPortUsbIdentity(port) {
+        const info = port?.getInfo?.() || {};
+        return Boolean(info.usbVendorId || info.usbProductId || info.usbSerialNumber);
+    }
+
     static portMatchesMachine(port, machine = {}) {
         if (!port || !machine) {
             return false;
@@ -135,11 +147,17 @@ export class TfhkaWebSerialTransport {
         if (!ports?.length) {
             return null;
         }
-        const vendorId = Number(machine.webserial_usb_vendor_id || 0) || 0;
-        const productId = Number(machine.webserial_usb_product_id || 0) || 0;
-        const serialNumber = String(machine.webserial_usb_serial_number || "").trim();
-        if (!vendorId && !productId && !serialNumber) {
-            return strict ? null : ports[0];
+        if (!TfhkaWebSerialTransport.hasMachineUsbIdentity(machine)) {
+            if (strict) {
+                return null;
+            }
+            const nonUsbPort = ports.find(
+                (port) => !TfhkaWebSerialTransport.hasPortUsbIdentity(port)
+            );
+            if (nonUsbPort) {
+                return nonUsbPort;
+            }
+            return ports.length === 1 ? ports[0] : null;
         }
         const matched = ports.find((port) =>
             TfhkaWebSerialTransport.portMatchesMachine(port, machine)
@@ -153,22 +171,179 @@ export class TfhkaWebSerialTransport {
         return ports.length === 1 ? ports[0] : null;
     }
 
-    static filterAuthorizedMachines(machines, ports) {
-        if (!machines?.length || !ports?.length) {
+    static filterAuthorizedMachines(
+        machines,
+        ports,
+        { preferredMachineId = 0, openMachineId = 0, connectedSerial = "" } = {}
+    ) {
+        if (!machines?.length) {
             return [];
         }
-        return machines.filter((machine) =>
-            Boolean(
-                TfhkaWebSerialTransport.matchPortToMachine(ports, machine, {
-                    strict: true,
-                })
-            )
+        const portList = Array.isArray(ports) ? ports : [];
+        const openId = Number(openMachineId) || 0;
+        const preferredId = Number(preferredMachineId) || 0;
+        const normalizedSerial = String(connectedSerial || "")
+            .trim()
+            .toUpperCase();
+
+        const hasNonUsbPort = portList.some(
+            (port) => !TfhkaWebSerialTransport.hasPortUsbIdentity(port)
+        );
+        const resolveNonUsbMatch = () => {
+            if (!hasNonUsbPort) {
+                return null;
+            }
+            const nonUsbMachines = machines.filter(
+                (machine) => !TfhkaWebSerialTransport.hasMachineUsbIdentity(machine)
+            );
+            if (nonUsbMachines.length === 1) {
+                return nonUsbMachines[0];
+            }
+            if (preferredId) {
+                return (
+                    nonUsbMachines.find(
+                        (machine) => Number(machine.id) === preferredId
+                    ) || null
+                );
+            }
+            return null;
+        };
+
+        const strictMatches = portList.length
+            ? machines.filter((machine) =>
+                  Boolean(
+                      TfhkaWebSerialTransport.matchPortToMachine(portList, machine, {
+                          strict: true,
+                      })
+                  )
+              )
+            : [];
+        if (strictMatches.length) {
+            const combined = [...strictMatches];
+            const appendUnique = (candidate) => {
+                if (
+                    candidate &&
+                    !combined.some(
+                        (machine) => Number(machine.id) === Number(candidate.id)
+                    )
+                ) {
+                    combined.push(candidate);
+                }
+            };
+            appendUnique(resolveNonUsbMatch());
+            if (openId) {
+                appendUnique(
+                    machines.find((machine) => Number(machine.id) === openId)
+                );
+            }
+            return combined;
+        }
+
+        if (normalizedSerial && (portList.length || openId)) {
+            const serialMatch = machines.find(
+                (machine) =>
+                    String(machine.registered_serial || "")
+                        .trim()
+                        .toUpperCase() === normalizedSerial
+            );
+            if (serialMatch) {
+                return [serialMatch];
+            }
+        }
+
+        if (openId) {
+            const openMatch = machines.find((machine) => Number(machine.id) === openId);
+            if (openMatch) {
+                return [openMatch];
+            }
+        }
+
+        if (!portList.length) {
+            return [];
+        }
+
+        if (machines.length === 1) {
+            const matched = TfhkaWebSerialTransport.matchPortToMachine(
+                portList,
+                machines[0],
+                { strict: false }
+            );
+            return matched ? [machines[0]] : [];
+        }
+
+        const nonUsbMatch = resolveNonUsbMatch();
+        if (nonUsbMatch) {
+            return [nonUsbMatch];
+        }
+
+        return [];
+    }
+
+    static async getAuthorizedMachines(machines, options = {}) {
+        const ports = await TfhkaWebSerialTransport.getAuthorizedPorts();
+        return TfhkaWebSerialTransport.filterAuthorizedMachines(
+            machines,
+            ports,
+            options
         );
     }
 
-    static async getAuthorizedMachines(machines) {
-        const ports = await TfhkaWebSerialTransport.getAuthorizedPorts();
-        return TfhkaWebSerialTransport.filterAuthorizedMachines(machines, ports);
+    /**
+     * Resolve selectable fiscal machines for report dialogs (e.g. POS close).
+     * Prefers browser-authorized machines; otherwise falls back safely to the
+     * currently open machine, the terminal's configured machine, or the sole
+     * company machine without exposing arbitrary multi-machine candidates.
+     */
+    static resolveSelectableMachines({
+        authorizedMachines = [],
+        allMachines = [],
+        preferredMachine = null,
+        openMachine = null,
+    } = {}) {
+        const byId = new Map();
+        for (const machine of allMachines || []) {
+            const id = Number(machine?.id || machine?.machine_id || 0) || 0;
+            if (id && !byId.has(id)) {
+                byId.set(id, machine);
+            }
+        }
+        const hydrate = (machine) => {
+            if (!machine) {
+                return null;
+            }
+            const id = Number(machine.id || machine.machine_id || 0) || 0;
+            if (!id) {
+                return null;
+            }
+            const listed = byId.get(id);
+            return listed ? { ...machine, ...listed, id } : { ...machine, id };
+        };
+
+        const seen = new Set();
+        const authorized = [];
+        for (const machine of authorizedMachines || []) {
+            const item = hydrate(machine);
+            if (item && !seen.has(item.id)) {
+                seen.add(item.id);
+                authorized.push(item);
+            }
+        }
+        if (authorized.length) {
+            return authorized;
+        }
+        const open = hydrate(openMachine);
+        if (open) {
+            return [open];
+        }
+        const preferred = hydrate(preferredMachine);
+        if (preferred) {
+            return [preferred];
+        }
+        const uniqueAll = [...byId.values()];
+        if (uniqueAll.length === 1) {
+            return uniqueAll;
+        }
+        return [];
     }
 
     /**

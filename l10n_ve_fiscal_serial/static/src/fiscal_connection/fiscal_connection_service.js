@@ -138,7 +138,17 @@ export const l10nVeFiscalConnectionService = {
             }
         };
 
-        const _syncAuthorizedMachines = async () => {
+        const _authorizationMatchOptions = (
+            machine = _getPrimaryMachine(),
+            preferredMachineId = 0
+        ) => ({
+            preferredMachineId:
+                Number(preferredMachineId) || Number(machine?.id || 0) || 0,
+            openMachineId: _isDriverOpen() ? Number(state.machine?.id || 0) || 0 : 0,
+            connectedSerial: _isDriverOpen() ? state.registeredSerial || "" : "",
+        });
+
+        const _syncAuthorizedMachines = async ({ preferredMachineId = 0 } = {}) => {
             if (!fiscalSerial.isSupported() || !state.machines.length) {
                 state.authorizedMachines = [];
                 return state.authorizedMachines;
@@ -146,7 +156,11 @@ export const l10nVeFiscalConnectionService = {
             try {
                 state.authorizedMachines =
                     await TfhkaWebSerialTransport.getAuthorizedMachines(
-                        state.machines
+                        state.machines,
+                        _authorizationMatchOptions(
+                            _getPrimaryMachine(),
+                            preferredMachineId
+                        )
                     );
             } catch {
                 state.authorizedMachines = [];
@@ -154,7 +168,7 @@ export const l10nVeFiscalConnectionService = {
             return state.authorizedMachines;
         };
 
-        const refreshAuthorization = async () => {
+        const refreshAuthorization = async ({ preferredMachineId = 0 } = {}) => {
             const machine = _getPrimaryMachine();
             if (!fiscalSerial.isSupported()) {
                 state.portAuthorized = false;
@@ -169,7 +183,7 @@ export const l10nVeFiscalConnectionService = {
             }
             if (!machine) {
                 state.portAuthorized = false;
-                await _syncAuthorizedMachines();
+                await _syncAuthorizedMachines({ preferredMachineId });
                 return state.portAuthorized;
             }
             try {
@@ -177,23 +191,27 @@ export const l10nVeFiscalConnectionService = {
                 state.authorizedMachines =
                     TfhkaWebSerialTransport.filterAuthorizedMachines(
                         state.machines,
-                        ports
+                        ports,
+                        _authorizationMatchOptions(machine, preferredMachineId)
                     );
-                const matched = TfhkaWebSerialTransport.matchPortToMachine(
-                    ports,
-                    machine,
-                    { strict: true }
+                const isMachineAuthorized = state.authorizedMachines.some(
+                    (item) => Number(item.id) === Number(machine.id)
                 );
-                state.portAuthorized = !!matched;
-                if (matched && !state.portLabel) {
-                    const info = matched.getInfo?.() || {};
+                state.portAuthorized = _isDriverOpen() || isMachineAuthorized;
+                if (isMachineAuthorized && !state.portLabel) {
+                    const matched = TfhkaWebSerialTransport.matchPortToMachine(
+                        ports,
+                        machine,
+                        { strict: false }
+                    );
+                    const info = matched?.getInfo?.() || {};
                     state.portLabel =
                         machine.serial_port ||
                         fiscalSerial.formatWebSerialPortLabel?.(info) ||
                         "";
                 }
             } catch {
-                state.portAuthorized = false;
+                state.portAuthorized = _isDriverOpen();
                 state.authorizedMachines = [];
             }
             if (!_isDriverOpen()) {
@@ -211,10 +229,15 @@ export const l10nVeFiscalConnectionService = {
 
         const _onSerialDisconnect = (event) => {
             const machine = _getPrimaryMachine();
-            if (!_portMatchesMachine(event.target, machine)) {
+            const isOpenPort = Boolean(
+                driver?.transport?.port && event.target === driver.transport.port
+            );
+            if (!isOpenPort && !_portMatchesMachine(event.target, machine)) {
                 return;
             }
-            void _closeDriver();
+            void _closeDriver().finally(() => {
+                void _syncAuthorizedMachines();
+            });
             state.portAuthorized = false;
             state.enqStatusLabel = "";
             state.enqErrorLabel = "";
@@ -347,6 +370,7 @@ export const l10nVeFiscalConnectionService = {
                 webserial_usb_vendor_id: machine.webserial_usb_vendor_id || 0,
                 webserial_usb_product_id: machine.webserial_usb_product_id || 0,
                 webserial_usb_serial_number: machine.webserial_usb_serial_number || "",
+                use_emulator: Boolean(machine.use_emulator),
                 last_connection: false,
                 enq_status_label: "",
                 enq_error_label: "",
@@ -390,7 +414,6 @@ export const l10nVeFiscalConnectionService = {
                 _setStatus(CONNECTION_STATUS.HIDDEN);
                 return data;
             }
-            await _syncAuthorizedMachines();
             const currentId = Number(state.machine?.id || 0) || 0;
             const primaryId = Number(data.primary_machine_id || 0) || 0;
             state.machine =
@@ -403,6 +426,7 @@ export const l10nVeFiscalConnectionService = {
                 ) ||
                 state.machines[0] ||
                 null;
+            await _syncAuthorizedMachines();
             if (!fiscalSerial.isSupported()) {
                 _setStatus(
                     CONNECTION_STATUS.UNSUPPORTED,
@@ -632,6 +656,8 @@ export const l10nVeFiscalConnectionService = {
                             "Tiempo de espera agotado al abrir la máquina fiscal."
                         );
                         state.lastCheckAt = Date.now();
+                        await _syncAuthorizedMachines();
+                        state.portAuthorized = true;
                         if (result.statusOk) {
                             _setStatus(
                                 CONNECTION_STATUS.CONNECTED,
@@ -644,6 +670,21 @@ export const l10nVeFiscalConnectionService = {
                                     "Puerto abierto, pero la impresora no responde."
                             );
                         }
+                    } catch (openError) {
+                        await _closeDriver();
+                        state.lastCheckAt = Date.now();
+                        if (openError?.name === "AbortError") {
+                            state.status = CONNECTION_STATUS.IDLE;
+                            await refreshAuthorization();
+                        } else {
+                            await refreshAuthorization();
+                            const message =
+                                fiscalSerial.formatWebSerialError?.(openError) ||
+                                openError?.message ||
+                                String(openError);
+                            _setStatus(CONNECTION_STATUS.ERROR, message);
+                        }
+                        throw openError;
                     } finally {
                         state.busy = false;
                     }

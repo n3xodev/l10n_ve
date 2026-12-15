@@ -104,7 +104,10 @@ class ResCompany(models.Model):
                     limit=1,
                 )
                 if default_method:
-                    company.l10n_ve_fiscal_default_payment_method_id = default_method
+                    # Non-admin users reading fiscal machines lack write ACL on res.company.
+                    company.sudo().l10n_ve_fiscal_default_payment_method_id = (
+                        default_method
+                    )
 
     @api.model_create_multi
     def create(self, vals_list):
