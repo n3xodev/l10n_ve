@@ -3,7 +3,7 @@ import re
 
 from odoo import _, api, fields, models
 from odoo.exceptions import ValidationError
-from odoo.tools import float_is_zero
+from odoo.tools import float_is_zero, float_round
 
 
 class AccountMove(models.Model):
@@ -181,14 +181,52 @@ class AccountMove(models.Model):
             return "1"
         return "3"
 
+    def _l10n_ve_fiscal_serial_flag_21_decimals(self):
+        self.ensure_one()
+        flag_21 = str(
+            getattr(self.company_id, "l10n_ve_fiscal_flag_21", "") or "30"
+        ).strip()
+        if flag_21 in ("01", "1"):
+            return 3
+        if flag_21 in ("02", "2"):
+            return 4
+        return 2
+
     def _l10n_ve_fiscal_serial_line_price_unit_for_print(self, line):
+        """Return the tax-excluded gross unit price in company currency for TFHKA.
+
+        TFHKA fiscal printers apply the line's tax flag on top of the unit price,
+        so lines with price-included taxes must have the included tax stripped
+        before sending to the fiscal machine.
+        """
         self.ensure_one()
         price = line.price_unit or 0.0
-        if self.currency_id == self.company_currency_id:
-            return price
-        rate = line.currency_rate or self.invoice_currency_rate or 0.0
-        if not float_is_zero(rate, precision_rounding=1e-9):
-            return self.company_currency_id.round(price / rate)
+        has_price_include = bool(
+            line.tax_ids
+            and any(tax.price_include for tax in line.tax_ids.flatten_taxes_hierarchy())
+        )
+        if has_price_include:
+            taxes_res = line.tax_ids._get_tax_details(
+                price_unit=price,
+                quantity=1.0,
+                precision_rounding=1e-6,
+                rounding_method="round_globally",
+                product=line.product_id,
+            )
+            price = taxes_res["total_excluded"]
+
+        is_foreign = self.currency_id != self.company_currency_id
+        if is_foreign:
+            rate = line.currency_rate or self.invoice_currency_rate or 0.0
+            if not float_is_zero(rate, precision_rounding=1e-9):
+                price = price / rate
+
+        if has_price_include or is_foreign:
+            precision = max(
+                self.company_currency_id.decimal_places,
+                self._l10n_ve_fiscal_serial_flag_21_decimals(),
+            )
+            return float_round(price, precision_digits=precision)
         return price
 
     def _l10n_ve_fiscal_serial_global_discount_amount(self):
@@ -245,16 +283,23 @@ class AccountMove(models.Model):
             lambda line_item: line_item.display_type in (False, "product")
         ):
             display_name, default_code = self._l10n_ve_fiscal_serial_prepare_line_name_and_code(line)
+            price_unit = self._l10n_ve_fiscal_serial_line_price_unit_for_print(line)
+            discount = line.discount or 0.0
+            discount_amount = discount_amounts.get(line.id, 0.0)
+            if discount >= 100.0:
+                discount_amount = self.company_currency_id.round(
+                    abs(price_unit * (line.quantity or 0.0))
+                )
             lines.append(
                 {
                     "tax": self._l10n_ve_fiscal_serial_map_tax_code(line),
                     "tax_percent": line.tax_ids[:1].amount if line.tax_ids[:1] else 0.0,
-                    "price_unit": self._l10n_ve_fiscal_serial_line_price_unit_for_print(line),
+                    "price_unit": price_unit,
                     "quantity": line.quantity,
                     "default_code": default_code,
                     "name": display_name,
-                    "discount": line.discount or 0.0,
-                    "discount_amount": discount_amounts.get(line.id, 0.0),
+                    "discount": discount,
+                    "discount_amount": discount_amount,
                 }
             )
         return lines
