@@ -375,13 +375,36 @@ export function l10nVeFiscalSerialPosBuildLocalPayload(pos, order) {
             name = `[${defaultCode}] ${name}`.trim();
             defaultCode = "";
         }
-        const priceUnit = Math.abs(
-            Number(line.get_unit_price?.() ?? line.price_unit) || 0
-        );
+        const rawUnitExcluded = line.unitPrices?.no_discount_total_excluded;
+        let priceUnit;
+        if (Number.isFinite(Number(rawUnitExcluded))) {
+            priceUnit = Math.abs(Number(rawUnitExcluded));
+        } else {
+            priceUnit = Math.abs(
+                Number(line.get_unit_price?.() ?? line.price_unit) || 0
+            );
+            const isTaxIncluded = Boolean(
+                tax?.price_include ||
+                    tax?.price_include_override === "tax_included" ||
+                    (!tax?.price_include_override &&
+                        pos?.company?.account_price_include === "tax_included")
+            );
+            if (isTaxIncluded && taxAmount > 0 && (!tax?.amount_type || tax.amount_type === "percent")) {
+                priceUnit = priceUnit / (1 + taxAmount / 100);
+            }
+        }
         const quantity = Math.abs(Number(line.getQuantity?.() ?? line.qty) || 0);
         const discountPercent = Number(line.getDiscount?.() ?? line.discount) || 0;
         let discountAmount = 0;
-        if (discountPercent > 0 && typeof line.get_all_prices === "function") {
+        if (discountPercent > 0 && line.prices) {
+            discountAmount = Math.max(
+                0,
+                Math.abs(
+                    Number(line.prices.no_discount_total_excluded || 0) -
+                        Number(line.prices.total_excluded || 0)
+                )
+            );
+        } else if (discountPercent > 0 && typeof line.get_all_prices === "function") {
             const prices = line.get_all_prices();
             discountAmount = Math.max(
                 0,
