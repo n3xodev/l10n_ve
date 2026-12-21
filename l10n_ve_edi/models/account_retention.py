@@ -192,12 +192,9 @@ class AccountRetention(models.Model):
         return self._l10n_ve_edi_build_payload_for_provider(provider)
 
     def _l10n_ve_edi_get_vendor_invoice_fiscal_number(self, move):
-        for candidate in (
-            getattr(move, "l10n_ve_invoice_number", None),
-            move.ref,
-        ):
-            if candidate and re.sub(r"\D", "", str(candidate)):
-                return str(candidate).strip()
+        candidate = move.ref
+        if candidate and re.sub(r"\D", "", str(candidate)):
+            return str(candidate).strip()
         return False
 
     def _l10n_ve_edi_validate_retention_invoice_fiscal_data(self):
@@ -222,7 +219,7 @@ class AccountRetention(models.Model):
                     _(
                         "La factura de proveedor «%(invoice)s» no tiene numero de factura "
                         "fiscal. Indique el numero impreso en el documento del proveedor "
-                        "(campo «N° Factura proveedor» o referencia) e intente de nuevo."
+                        "(campo «Referencia de factura») e intente de nuevo."
                     )
                     % {"invoice": move.display_name}
                 )
