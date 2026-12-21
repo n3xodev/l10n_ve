@@ -190,8 +190,10 @@ class TestFiscalReportsArcvAndIvaTxt(L10nVeSeniatCommon):
         self.assertEqual(cols[0], "J123456789")
         # Col 6: Supplier RIF zero-padded to 10 chars, no duplicate prefix
         self.assertEqual(cols[5], "V012345678")
-        # Col 7: Falls back to move.name when ref is empty
-        self.assertEqual(cols[6], bill.name)
+        # Col 7: Falls back to sanitized move.name when ref is empty (no '/')
+        self.assertEqual(cols[6], wizard._format_seniat_document_number(bill))
+        self.assertNotIn("/", cols[6])
+        self.assertTrue(cols[6])
         # Col 8: Reads l10n_ve_control_number, not ref
         self.assertEqual(cols[7], "00-998877")
         # Col 13: Preserves leading zeros
@@ -266,6 +268,169 @@ class TestFiscalReportsArcvAndIvaTxt(L10nVeSeniatCommon):
         self.assertEqual(data[0]["Número de documento"], "NC-001")
         self.assertEqual(data[0]["Número de control"], "00-222222")
         self.assertEqual(data[0]["Número del documento afectado"], "FAC-ORIG-01")
+
+    def test_iva_txt_sanitizes_move_name_fallback_and_preserves_ref(self):
+        wizard = self.env["wizard.retention.iva"]
+
+        # Fallback to move.name strips trailing date suffix and residual '/'
+        bill_date_suffix = self._create_vendor_bill(
+            ref=False, control_number="00-771100"
+        )
+        bill_date_suffix.name = "20FP7510280/2026/12/03"
+        ret = self._create_iva_retention(bill_date_suffix, number="2026110030")
+        txt_cols = wizard._build_txt_content(ret).rstrip("\r\n").split("\t")
+        self.assertEqual(txt_cols[6], "20FP7510280")
+        self.assertNotIn("/", txt_cols[6])
+
+        # Residual '/' without date suffix is also removed
+        bill_residual_slash = self._create_vendor_bill(
+            ref=False, control_number="00-771101"
+        )
+        bill_residual_slash.name = "FAC/001/2026/12/03"
+        self.assertEqual(
+            wizard._format_seniat_document_number(bill_residual_slash), "FAC001"
+        )
+
+        # Explicit ref is preserved unaltered except minimal whitespace strip
+        bill_with_ref = self._create_vendor_bill(
+            ref="  FAC/REF-99  ", control_number="00-771102"
+        )
+        ret_ref = self._create_iva_retention(bill_with_ref, number="2026110031")
+        txt_cols_ref = wizard._build_txt_content(ret_ref).rstrip("\r\n").split("\t")
+        self.assertEqual(txt_cols_ref[6], "FAC/REF-99")
+
+    def test_iva_txt_credit_and_debit_notes_with_and_without_ref(self):
+        wizard = self.env["wizard.retention.iva"]
+
+        # 1. Credit note without ref referencing origin bill without ref
+        orig_no_ref = self._create_vendor_bill(ref=False, control_number="00-881100")
+        orig_no_ref.name = "20FP7510280/2026/12/03"
+        cn_no_ref = self.env["account.move"].create(
+            {
+                "move_type": "in_refund",
+                "partner_id": self.supplier.id,
+                "invoice_date": self.test_date,
+                "date": self.test_date,
+                "ref": False,
+                "l10n_ve_control_number": "00-881101",
+                "reversed_entry_id": orig_no_ref.id,
+                "invoice_line_ids": [
+                    Command.create(
+                        {
+                            "name": "Devolución sin ref",
+                            "quantity": 1.0,
+                            "price_unit": 100.0,
+                            "account_id": self.company_data[
+                                "default_account_expense"
+                            ].id,
+                            "tax_ids": [
+                                Command.set(
+                                    [self.company_data["default_tax_purchase"].id]
+                                )
+                            ],
+                        }
+                    )
+                ],
+            }
+        )
+        cn_no_ref.action_post()
+        cn_no_ref.name = "20NC0000123/2026/12/03"
+
+        ret_cn_no_ref = self._create_iva_retention(
+            cn_no_ref, ret_type="in_refund", number="2026110032"
+        )
+        cn_cols = wizard._build_txt_content(ret_cn_no_ref).rstrip("\r\n").split("\t")
+        self.assertEqual(cn_cols[4], "03")
+        self.assertEqual(cn_cols[6], "20NC0000123")
+        self.assertEqual(cn_cols[11], "20FP7510280")
+        self.assertNotIn("/", cn_cols[6])
+        self.assertNotIn("/", cn_cols[11])
+
+        # 2. Debit note with ref referencing origin bill with ref
+        orig_with_ref = self._create_vendor_bill(
+            ref="  FAC-ORIG-ND  ", control_number="00-882100"
+        )
+        dn_with_ref = self.env["account.move"].create(
+            {
+                "move_type": "in_invoice",
+                "partner_id": self.supplier.id,
+                "journal_id": orig_with_ref.journal_id.id,
+                "invoice_date": self.test_date,
+                "date": self.test_date,
+                "ref": "  ND-001  ",
+                "l10n_ve_control_number": "00-882101",
+                "debit_origin_id": orig_with_ref.id,
+                "invoice_line_ids": [
+                    Command.create(
+                        {
+                            "name": "Cargo ND con ref",
+                            "quantity": 1.0,
+                            "price_unit": 150.0,
+                            "account_id": self.company_data[
+                                "default_account_expense"
+                            ].id,
+                            "tax_ids": [
+                                Command.set(
+                                    [self.company_data["default_tax_purchase"].id]
+                                )
+                            ],
+                        }
+                    )
+                ],
+            }
+        )
+        dn_with_ref.action_post()
+        ret_dn_ref = self._create_iva_retention(
+            dn_with_ref, ret_type="in_invoice", number="2026110033"
+        )
+        dn_ref_cols = wizard._build_txt_content(ret_dn_ref).rstrip("\r\n").split("\t")
+        self.assertEqual(dn_ref_cols[4], "02")
+        self.assertEqual(dn_ref_cols[6], "ND-001")
+        self.assertEqual(dn_ref_cols[11], "FAC-ORIG-ND")
+
+        # 3. Debit note without ref referencing origin bill without ref
+        dn_no_ref = self.env["account.move"].create(
+            {
+                "move_type": "in_invoice",
+                "partner_id": self.supplier.id,
+                "journal_id": orig_no_ref.journal_id.id,
+                "invoice_date": self.test_date,
+                "date": self.test_date,
+                "ref": False,
+                "l10n_ve_control_number": "00-883101",
+                "debit_origin_id": orig_no_ref.id,
+                "invoice_line_ids": [
+                    Command.create(
+                        {
+                            "name": "Cargo ND sin ref",
+                            "quantity": 1.0,
+                            "price_unit": 150.0,
+                            "account_id": self.company_data[
+                                "default_account_expense"
+                            ].id,
+                            "tax_ids": [
+                                Command.set(
+                                    [self.company_data["default_tax_purchase"].id]
+                                )
+                            ],
+                        }
+                    )
+                ],
+            }
+        )
+        dn_no_ref.action_post()
+        dn_no_ref.name = "20ND0000456/2026/12/03"
+        ret_dn_no_ref = self._create_iva_retention(
+            dn_no_ref, ret_type="in_invoice", number="2026110034"
+        )
+        dn_no_ref_cols = (
+            wizard._build_txt_content(ret_dn_no_ref).rstrip("\r\n").split("\t")
+        )
+        self.assertEqual(dn_no_ref_cols[4], "02")
+        self.assertEqual(dn_no_ref_cols[6], "20ND0000456")
+        self.assertEqual(dn_no_ref_cols[11], "20FP7510280")
+        self.assertNotIn("/", dn_no_ref_cols[6])
+        self.assertNotIn("/", dn_no_ref_cols[11])
 
     def test_iva_txt_exempt_multi_aliquot_no_crash_or_duplication(self):
         bill = self._create_vendor_bill(
