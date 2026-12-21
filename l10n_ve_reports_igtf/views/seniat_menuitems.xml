@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo>
+    <menuitem
+        id="menu_seniat_report_igtf_declaration"
+        name="Declaración IGTF"
+        action="action_account_report_igtf_declaration"
+        parent="l10n_ve_seniat.menu_seniat_reports"
+        sequence="92"
+        groups="account.group_account_readonly"
+    />
+</odoo>

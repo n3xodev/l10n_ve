@@ -1,0 +1,124 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<odoo auto_sequence="1">
+    <record id="igtf_declaration_report" model="account.report">
+        <field name="name">🇻🇪 Declaración IGTF</field>
+        <field name="filter_journals" eval="True" />
+        <field name="filter_show_draft" eval="False" />
+        <field name="filter_unfold_all" eval="True" />
+        <field name="filter_hierarchy">never</field>
+        <field name="filter_period_comparison" eval="False" />
+        <field name="filter_unreconciled" eval="False" />
+        <field name="filter_hide_0_lines">never</field>
+        <field name="default_opening_date_filter">this_month</field>
+        <field
+            name="custom_handler_model_id"
+            ref="model_account_igtf_declaration_report_handler_oca"
+        />
+        <field name="column_ids">
+            <record
+                id="igtf_declaration_report_item_number"
+                model="account.report.column"
+            >
+                <field name="name">Nº ITENS</field>
+                <field name="expression_label">item_number</field>
+                <field name="figure_type">integer</field>
+            </record>
+            <record
+                id="igtf_declaration_report_document_date"
+                model="account.report.column"
+            >
+                <field name="name">Fecha</field>
+                <field name="expression_label">document_date</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="igtf_declaration_report_invoice_number"
+                model="account.report.column"
+            >
+                <field name="name">FACTURA NRO.</field>
+                <field name="expression_label">invoice_number</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="igtf_declaration_report_control_number"
+                model="account.report.column"
+            >
+                <field name="name">CONTROL NRO.</field>
+                <field name="expression_label">control_number</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="igtf_declaration_report_report_z"
+                model="account.report.column"
+            >
+                <field name="name">Nro.Reporte Fiscal</field>
+                <field name="expression_label">report_z</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="igtf_declaration_report_fiscal_machine"
+                model="account.report.column"
+            >
+                <field name="name">Maquina / Impresora fiscal</field>
+                <field name="expression_label">fiscal_machine</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="igtf_declaration_report_vat"
+                model="account.report.column"
+            >
+                <field name="name">R.I.F.</field>
+                <field name="expression_label">vat</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="igtf_declaration_report_partner_name"
+                model="account.report.column"
+            >
+                <field name="name">Nombre o Razon Social</field>
+                <field name="expression_label">partner_name</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="igtf_declaration_report_operations_count"
+                model="account.report.column"
+            >
+                <field name="name">NRO OPERACIONES</field>
+                <field name="expression_label">operations_count</field>
+                <field name="figure_type">integer</field>
+            </record>
+            <record
+                id="igtf_declaration_report_foreign_payment_amount"
+                model="account.report.column"
+            >
+                <field name="name">PAGO EN DIVISAS</field>
+                <field name="expression_label">foreign_payment_amount</field>
+                <field name="figure_type">float</field>
+            </record>
+            <record
+                id="igtf_declaration_report_exchange_rate"
+                model="account.report.column"
+            >
+                <field name="name">TASA AL CAMBIO</field>
+                <field name="expression_label">exchange_rate</field>
+                <field name="figure_type">float</field>
+            </record>
+            <record
+                id="igtf_declaration_report_igtf_base"
+                model="account.report.column"
+            >
+                <field name="name">BASE</field>
+                <field name="expression_label">igtf_base</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="igtf_declaration_report_igtf_amount"
+                model="account.report.column"
+            >
+                <field name="name">IGTF AL CAMBIO</field>
+                <field name="expression_label">igtf_amount</field>
+                <field name="figure_type">monetary</field>
+            </record>
+        </field>
+    </record>
+</odoo>
