@@ -116,9 +116,7 @@ class AccountMove(models.Model):
         ):
             if not (self.l10n_ve_control_number or "").strip():
                 return True
-            if "l10n_ve_invoice_number" in self._fields and not (
-                self.l10n_ve_invoice_number or self.ref or ""
-            ).strip():
+            if not (self.ref or "").strip():
                 return True
         return False
 
