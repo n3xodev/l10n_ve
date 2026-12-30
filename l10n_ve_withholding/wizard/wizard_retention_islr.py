@@ -125,6 +125,18 @@ class RetentionIslrReport(models.TransientModel):
         worksheet2.add_table(
             cells, {"data": data, "total_row": False, "columns": columns2}
         )
+        # Keep Monto Retenido in column M (index 12) outside MakeXML's fixed
+        # range: vbaProject.bin reads A:H, overwrites I and J with stringified
+        # MontoOperacion/Porcentaje, reads K7 (UT), and writes L5 (SubTotMont).
+        worksheet2.write(3, 12, "Monto Retenido", merge_format)
+        for row_offset in range(len(data)):
+            excel_row = 5 + row_offset
+            worksheet2.write_formula(
+                4 + row_offset,
+                12,
+                f"=G{excel_row}*H{excel_row}/100",
+                currency_format,
+            )
         # macro
         url = os.path.dirname(os.path.abspath(__file__))
 
@@ -192,7 +204,11 @@ class RetentionIslrReport(models.TransientModel):
             invoice_number[-10:] if len(invoice_number) > 10 else invoice_number
         )
 
-        control_number = (ret_line_id.move_id.ref or "").replace("-", "")
+        control_number = (
+            (ret_line_id.move_id.l10n_ve_control_number or "")
+            .strip()
+            .replace("-", "")
+        )
         new_row["Control Número"] = (
             control_number[-10:] if len(control_number) > 10 else control_number
         )

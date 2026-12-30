@@ -89,6 +89,53 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
 
         return ret_vals
 
+    def _get_move_igtf_amount(self, move):
+        """Return signed IGTF amount in company currency for a fiscal-machine move.
+
+        Reads IGTF softly via ``hasattr`` so ``l10n_ve_reports_seniat`` stays
+        independent from ``l10n_ve_igtf`` and ``l10n_ve_pos_igtf``. Covers:
+        1. POS payments with IGTF (``l10n_ve_pos_igtf``) when installed.
+        2. Standard invoice accrual or collected IGTF payments (``l10n_ve_igtf``).
+        """
+        if move.state != "posted":
+            return 0.0
+
+        multiplier = -1.0 if move.move_type == "out_refund" else 1.0
+        company_currency = move.company_currency_id
+
+        # 1. POS IGTF (l10n_ve_pos_igtf)
+        if hasattr(move, "_l10n_ve_pos_igtf_pos_payments_for_move") and hasattr(
+            move, "_l10n_ve_pos_igtf_collect_amounts"
+        ):
+            pos_payments = move._l10n_ve_pos_igtf_pos_payments_for_move()
+            if pos_payments:
+                _bi_doc, _bi_comp, _igtf_doc, igtf_comp = (
+                    move._l10n_ve_pos_igtf_collect_amounts(pos_payments)
+                )
+                if not company_currency.is_zero(igtf_comp):
+                    return company_currency.round(abs(igtf_comp) * multiplier)
+
+        # 2. Invoice accrual / origin IGTF (l10n_ve_igtf)
+        if (
+            hasattr(move, "l10n_ve_igtf_document_has_igtf")
+            and move.l10n_ve_igtf_document_has_igtf()
+        ):
+            _igtf_currency, igtf_company = (
+                move._l10n_ve_igtf_get_origin_igtf_line_totals()
+            )
+            if not company_currency.is_zero(igtf_company):
+                return company_currency.round(abs(igtf_company) * multiplier)
+
+        # 3. Payment-collected IGTF when invoice accrual is disabled (l10n_ve_igtf)
+        if hasattr(move, "_l10n_ve_igtf_get_collected_amounts"):
+            _igtf_currency, igtf_company = move._l10n_ve_igtf_get_collected_amounts(
+                include_base=False
+            )
+            if not company_currency.is_zero(igtf_company):
+                return company_currency.round(abs(igtf_company) * multiplier)
+
+        return 0.0
+
     def _custom_options_initializer(self, report, options, previous_options):
         super()._custom_options_initializer(
             report, options, previous_options=previous_options
@@ -434,6 +481,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                     "amount_reduced_aliquot": 0.0,
                     "tax_base_general_aliquot": 0.0,
                     "amount_general_aliquot": 0.0,
+                    "igtf": 0.0,
                 }
                 group_moves_list = []
 
@@ -450,6 +498,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                         if hasattr(move, "sale_tax_data") and move.sale_tax_data
                         else self._calculate_tax_values(move)
                     )
+                    igtf_amount = self._get_move_igtf_amount(move)
                     amounts = {
                         "tax_base_exempt_aliquot": tax_values.get("total_exempt", 0.0),
                         "amount_taxed": tax_values.get("total_taxed", 0.0),
@@ -457,6 +506,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                         "amount_reduced_aliquot": tax_values.get("amount_reduced", 0.0),
                         "tax_base_general_aliquot": tax_values.get("base_general", 0.0),
                         "amount_general_aliquot": tax_values.get("amount_general", 0.0),
+                        "igtf": igtf_amount,
                     }
 
                     cumulative = {
@@ -476,6 +526,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                         + amounts.get("tax_base_general_aliquot", 0.0),
                         "amount_general_aliquot": cumulative["amount_general_aliquot"]
                         + amounts.get("amount_general_aliquot", 0.0),
+                        "igtf": cumulative["igtf"] + amounts.get("igtf", 0.0),
                     }
 
                     if range_start == 0:
@@ -511,6 +562,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                                 "amount_reduced_aliquot": 0.0,
                                 "tax_base_general_aliquot": 0.0,
                                 "amount_general_aliquot": 0.0,
+                                "igtf": 0.0,
                             }
                             range_start = 0
                             continue
@@ -557,6 +609,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                                 "amount_reduced_aliquot": 0.0,
                                 "tax_base_general_aliquot": 0.0,
                                 "amount_general_aliquot": 0.0,
+                                "igtf": 0.0,
                             }
                             range_start = 0
                             continue
@@ -614,6 +667,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                                 "amount_reduced_aliquot": 0.0,
                                 "tax_base_general_aliquot": 0.0,
                                 "amount_general_aliquot": 0.0,
+                                "igtf": 0.0,
                             }
                             range_start = 0
                             group_moves_list = []
@@ -635,6 +689,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                                 "amount_reduced_aliquot": 0.0,
                                 "tax_base_general_aliquot": 0.0,
                                 "amount_general_aliquot": 0.0,
+                                "igtf": 0.0,
                             }
                             range_start = 0
                             continue
@@ -680,6 +735,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
 
     def _build_line_dict(self, report, move, tax_values, options, index):
         retention_values = self._get_retention_iva_values(move, options)
+        igtf_amount = self._get_move_igtf_amount(move)
         line_columns = []
         for column in options["columns"]:
             col_expr_label = column["expression_label"]
@@ -890,6 +946,14 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                 line_columns.append(
                     report._build_column_dict(
                         retention_values.get("iva_retained", 0.0),
+                        column,
+                        options=options,
+                    )
+                )
+            elif col_expr_label == "igtf":
+                line_columns.append(
+                    report._build_column_dict(
+                        igtf_amount,
                         column,
                         options=options,
                     )
@@ -1124,6 +1188,19 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                         options=options,
                     )
                 )
+            elif col_expr_label == "igtf":
+                group_igtf = (
+                    sum(self._get_move_igtf_amount(m) for m in group_moves)
+                    if group_moves
+                    else cumulative.get("igtf", 0.0)
+                )
+                line_columns.append(
+                    report._build_column_dict(
+                        group_igtf,
+                        column,
+                        options=options,
+                    )
+                )
             else:
                 line_columns.append(
                     report._build_column_dict(None, column, options=options)
@@ -1210,6 +1287,14 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                             options=options,
                         )
                     )
+                elif col_expr_label == "igtf" and section.get("is_total"):
+                    line_columns.append(
+                        report._build_column_dict(
+                            section_data.get("igtf", 0.0),
+                            column,
+                            options=options,
+                        )
+                    )
                 else:
                     line_columns.append(
                         report._build_column_dict(None, column, options=options)
@@ -1273,6 +1358,7 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
                 "amount_invoices": 0.0,
                 "base_credits": 0.0,
                 "amount_credits": 0.0,
+                "igtf": 0.0,
             },
         }
 
@@ -1350,6 +1436,9 @@ class SalesBookFiscalMachineReportCustomHandler(models.AbstractModel):
             + result["general"]["amount_credits"]
             + result["reduced"]["amount_credits"]
             + result["adjustments"]["amount_credits"]
+        )
+        result["total"]["igtf"] = sum(
+            self._get_move_igtf_amount(move) for move in moves
         )
 
         return result

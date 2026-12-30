@@ -67,6 +67,31 @@ class TxtWizard(models.TransientModel):
         return {"type": "ir.actions.act_url", "url": url, "target": "self"}
 
     @api.model
+    def _format_seniat_document_number(self, move, default=""):
+        """Return SENIAT-safe document number from move.ref or sanitized move.name.
+
+        When ``move.ref`` is set, keep it intact with only leading/trailing
+        whitespace cleanup. When falling back to ``move.name``, strip trailing
+        date suffixes (e.g. ``20FP7510280/2026/12/03`` -> ``20FP7510280``) and
+        any residual ``/`` rejected by SENIAT.
+        """
+        if not move:
+            return default
+        ref = (move.ref or "").strip()
+        if ref:
+            return ref
+        raw_name = (move.name or "").strip()
+        if not raw_name or raw_name == "/":
+            return default
+        sanitized = re.sub(
+            r"/(?:19|20)\d{2}/(?:0?[1-9]|1[0-2])/(?:0?[1-9]|[12]\d|3[01])$",
+            "",
+            raw_name,
+        )
+        sanitized = sanitized.replace("/", "").strip()
+        return sanitized or default
+
+    @api.model
     def _get_move_exempt_amount(self, move):
         """Return exempt amount in company currency (VES) for a vendor move."""
         exempt_lines = move.invoice_line_ids.filtered(
@@ -126,7 +151,7 @@ class TxtWizard(models.TransientModel):
                 line_data["Tipo de documento"] = document_types["in_debit"]
                 orig = move.debit_origin_id
                 line_data["Número del documento afectado"] = (
-                    orig.ref or orig.name or "0"
+                    self._format_seniat_document_number(orig, default="0")
                 )
             else:
                 line_data["Tipo de documento"] = document_types.get(
@@ -134,11 +159,15 @@ class TxtWizard(models.TransientModel):
                 )
                 rev = move.reversed_entry_id
                 line_data["Número del documento afectado"] = (
-                    (rev.ref or rev.name or "0") if rev else "0"
+                    self._format_seniat_document_number(rev, default="0")
+                    if rev
+                    else "0"
                 )
 
             line_data["RIF de proveedor"] = self._format_seniat_rif(partner)
-            line_data["Número de documento"] = move.ref or move.name or ""
+            line_data["Número de documento"] = (
+                self._format_seniat_document_number(move, default="")
+            )
             line_data["Número de control"] = (
                 move.l10n_ve_control_number or ""
             ).strip()

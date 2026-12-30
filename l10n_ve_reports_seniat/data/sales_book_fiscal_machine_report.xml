@@ -207,6 +207,14 @@
                 <field name="expression_label">iva_retained</field>
                 <field name="figure_type">monetary</field>
             </record>
+            <record
+                id="sales_book_fiscal_machine_report_igtf"
+                model="account.report.column"
+            >
+                <field name="name">IGTF</field>
+                <field name="expression_label">igtf</field>
+                <field name="figure_type">monetary</field>
+            </record>
         </field>
     </record>
 </odoo>

@@ -38,24 +38,48 @@
                 <field name="expression_label">partner_name</field>
                 <field name="figure_type">string</field>
             </record>
+            <record
+                id="purchases_book_report_provider_type"
+                model="account.report.column"
+            >
+                <field name="name">Tipo Prov.</field>
+                <field name="expression_label">provider_type</field>
+                <field name="figure_type">string</field>
+            </record>
             <record id="purchases_book_report_move_type" model="account.report.column">
                 <field name="name">Tipo</field>
                 <field name="expression_label">move_type</field>
                 <field name="figure_type">string</field>
             </record>
             <record
-                id="purchases_book_report_document_number"
+                id="purchases_book_report_invoice_number"
                 model="account.report.column"
             >
-                <field name="name">N° de documento</field>
-                <field name="expression_label">document_number</field>
+                <field name="name">N° Factura</field>
+                <field name="expression_label">invoice_number</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="purchases_book_report_debit_note_number"
+                model="account.report.column"
+            >
+                <field name="name">N° Nota de Débito</field>
+                <field name="expression_label">debit_note_number</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="purchases_book_report_credit_note_number"
+                model="account.report.column"
+            >
+                <field name="name">N° Nota de Crédito</field>
+                <field name="expression_label">credit_note_number</field>
                 <field name="figure_type">string</field>
             </record>
             <record
                 id="purchases_book_report_correlative"
                 model="account.report.column"
             >
-                <field name="name">Nª de Control</field>
+                <field name="name">N° de Control</field>
                 <field name="expression_label">correlative</field>
                 <field name="figure_type">string</field>
             </record>
@@ -75,12 +99,134 @@
                 <field name="expression_label">number_invoice_affected</field>
                 <field name="figure_type">string</field>
             </record>
+            <!-- Importaciones / Aduana -->
+            <record
+                id="purchases_book_report_import_form_c80_c81"
+                model="account.report.column"
+            >
+                <field name="name">Planilla C-80/C-81</field>
+                <field name="expression_label">import_form_c80_c81</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="purchases_book_report_import_file_number"
+                model="account.report.column"
+            >
+                <field name="name">Expediente</field>
+                <field name="expression_label">import_file_number</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="purchases_book_report_import_customs_declaration"
+                model="account.report.column"
+            >
+                <field name="name">Declaración Aduana</field>
+                <field name="expression_label">import_customs_declaration</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="purchases_book_report_import_declaration_date"
+                model="account.report.column"
+            >
+                <field name="name">Fecha Declaración</field>
+                <field name="expression_label">import_declaration_date</field>
+                <field name="figure_type">string</field>
+            </record>
+            <record
+                id="purchases_book_report_import_total_iva"
+                model="account.report.column"
+            >
+                <field name="name">Total Importación con IVA</field>
+                <field name="expression_label">import_total_iva</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_import_exempt"
+                model="account.report.column"
+            >
+                <field name="name">Importaciones Exentas</field>
+                <field name="expression_label">import_exempt</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_import_base_general"
+                model="account.report.column"
+            >
+                <field name="name">Base Importación (16%)</field>
+                <field name="expression_label">import_base_general</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_import_amount_general"
+                model="account.report.column"
+            >
+                <field name="name">IVA Importación (16%)</field>
+                <field name="expression_label">import_amount_general</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_import_base_reduced"
+                model="account.report.column"
+            >
+                <field name="name">Base Importación (8%)</field>
+                <field name="expression_label">import_base_reduced</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_import_amount_reduced"
+                model="account.report.column"
+            >
+                <field name="name">IVA Importación (8%)</field>
+                <field name="expression_label">import_amount_reduced</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_import_base_extend"
+                model="account.report.column"
+            >
+                <field name="name">Base Importación (31%)</field>
+                <field name="expression_label">import_base_extend</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_import_amount_extend"
+                model="account.report.column"
+            >
+                <field name="name">IVA Importación (31%)</field>
+                <field name="expression_label">import_amount_extend</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <!-- Compras Internas -->
             <record
                 id="purchases_book_report_total_purchases_iva"
                 model="account.report.column"
             >
                 <field name="name">Total compras con IVA</field>
                 <field name="expression_label">total_purchases_iva</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_purchases_no_tax_credit"
+                model="account.report.column"
+            >
+                <field name="name">Compras sin derecho a crédito IVA</field>
+                <field name="expression_label">purchases_no_tax_credit</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_purchases_exonerated"
+                model="account.report.column"
+            >
+                <field name="name">Exoneradas</field>
+                <field name="expression_label">purchases_exonerated</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_purchases_not_subject"
+                model="account.report.column"
+            >
+                <field name="name">No sujetas</field>
+                <field name="expression_label">purchases_not_subject</field>
                 <field name="figure_type">monetary</field>
             </record>
             <record
@@ -163,6 +309,7 @@
                 <field name="expression_label">amount_extend_aliquot</field>
                 <field name="figure_type">monetary</field>
             </record>
+            <!-- Retenciones y Anticipo -->
             <record
                 id="purchases_book_report_date_retention"
                 model="account.report.column"
@@ -180,11 +327,27 @@
                 <field name="figure_type">string</field>
             </record>
             <record
+                id="purchases_book_report_retention_percentage"
+                model="account.report.column"
+            >
+                <field name="name">% Ret</field>
+                <field name="expression_label">retention_percentage</field>
+                <field name="figure_type">percentage</field>
+            </record>
+            <record
                 id="purchases_book_report_iva_retained"
                 model="account.report.column"
             >
                 <field name="name">IVA retenido</field>
                 <field name="expression_label">iva_retained</field>
+                <field name="figure_type">monetary</field>
+            </record>
+            <record
+                id="purchases_book_report_iva_advance"
+                model="account.report.column"
+            >
+                <field name="name">Anticipo IVA</field>
+                <field name="expression_label">iva_advance</field>
                 <field name="figure_type">monetary</field>
             </record>
         </field>
