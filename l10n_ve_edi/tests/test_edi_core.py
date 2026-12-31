@@ -175,3 +175,70 @@ class TestL10nVeEdiCore(L10nVeSeniatCommon):
 
             with self.assertRaises(UserError):
                 move.action_l10n_ve_edi_send()
+
+    def test_dispatch_guide_edi_tab_and_unsent_dashboard_opt_in(self):
+        warehouse = self.env["stock.warehouse"].search(
+            [("company_id", "=", self.env.company.id)], limit=1
+        )
+        product = self._create_product(
+            name="EDI Dispatch Product",
+            is_storable=True,
+            taxes_id=[Command.set([self.company_data["default_tax_sale"].id])],
+        )
+        picking = self.env["stock.picking"].create(
+            {
+                "picking_type_id": warehouse.out_type_id.id,
+                "location_id": warehouse.lot_stock_id.id,
+                "location_dest_id": self.env.ref("stock.stock_location_customers").id,
+                "partner_id": self.partner_a.id,
+                "l10n_ve_dispatch_journal_id": self.journal.id,
+                "move_ids": [
+                    Command.create(
+                        {
+                            "product_id": product.id,
+                            "product_uom_qty": 1.0,
+                            "uom_id": product.uom_id.id,
+                            "location_id": warehouse.lot_stock_id.id,
+                            "location_dest_id": self.env.ref(
+                                "stock.stock_location_customers"
+                            ).id,
+                        }
+                    )
+                ],
+            }
+        )
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.quantity = 1.0
+        picking.move_ids.picked = True
+        picking.button_validate()
+        self.assertEqual(picking.state, "done")
+        self.assertEqual(picking.l10n_ve_edi_journal_id, self.journal)
+
+        picking_cls = type(self.env["stock.picking"])
+        with patch.object(
+            picking_cls,
+            "_l10n_ve_edi_get_digital_emission_journal",
+            return_value=self.journal,
+        ):
+            picking.invalidate_recordset(["l10n_ve_edi_show_tab"])
+            self.assertFalse(picking.l10n_ve_edi_show_tab)
+            self.assertFalse(picking._l10n_ve_edi_is_picking_target())
+            unsent = self.env["account.journal"]._l10n_ve_edi_unsent_dispatch_guides(
+                self.env.company
+            )
+            self.assertNotIn(picking, unsent)
+
+            picking.l10n_ve_is_dispatch_guide = True
+            self.assertTrue(picking.l10n_ve_edi_show_tab)
+            self.assertTrue(picking._l10n_ve_edi_is_picking_target())
+            unsent_after = self.env[
+                "account.journal"
+            ]._l10n_ve_edi_unsent_dispatch_guides(self.env.company)
+            self.assertIn(picking, unsent_after)
+
+        picking.write({"l10n_ve_edi_send_state": "sent"})
+        with self.assertRaises(UserError):
+            picking.write({"l10n_ve_is_dispatch_guide": False})
+        with self.assertRaises(UserError):
+            picking.write({"l10n_ve_dispatch_journal_id": False})

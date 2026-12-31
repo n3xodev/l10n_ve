@@ -1,5 +1,6 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
+from odoo import Command
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 
@@ -76,3 +77,46 @@ class TestSaleOrderConfirm(L10nVeSeniatCommon):
         self.assertEqual(order.order_line.product_uom_qty, 0.0)
         order.order_line.product_uom_qty = -2.0
         self.assertEqual(order.order_line.product_uom_qty, -2.0)
+
+    def test_confirm_free_form_journal_without_warehouse_dispatch_section(self):
+        free_medium = self.env.ref("l10n_ve_seniat.emission_medium_free_form")
+        self.env.company.write(
+            {"l10n_ve_emission_medium_ids": [Command.set([free_medium.id])]}
+        )
+        book = self.env["account.book"].create(
+            {
+                "name": "Talonario forma libre confirmación",
+                "company_id": self.env.company.id,
+                "number_from": 1,
+                "number_to": 99_999_999,
+            }
+        )
+        section = self.env["account.book.section"].create(
+            {
+                "book_id": book.id,
+                "name": "Facturas forma libre",
+                "number_from": 1,
+                "number_to": 1000,
+            }
+        )
+        free_journal = self.env["account.journal"].create(
+            {
+                "name": "Ventas Forma Libre Test",
+                "code": "VFLC",
+                "type": "sale",
+                "company_id": self.env.company.id,
+                "l10n_ve_emission_medium": "free",
+                "l10n_ve_invoice_section_id": section.id,
+            }
+        )
+        if "stock.warehouse" in self.env:
+            warehouse = self.env["stock.warehouse"].search(
+                [("company_id", "=", self.env.company.id)], limit=1
+            )
+            if warehouse and "l10n_ve_dispatch_guide_section_id" in warehouse._fields:
+                warehouse.l10n_ve_dispatch_guide_section_id = False
+
+        order = self._create_ve_order(qty=1.0)
+        order.journal_id = free_journal
+        order.action_confirm()
+        self.assertEqual(order.state, "sale")

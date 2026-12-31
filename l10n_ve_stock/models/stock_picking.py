@@ -9,19 +9,27 @@ from odoo.tools import float_is_zero
 class StockPicking(models.Model):
     _inherit = "stock.picking"
 
-    invoice_ids = fields.Many2many(
-        comodel_name="account.move",
-        compute="_compute_invoice_ids",
-        string="Invoices",
-        copy=False,
-    )
-
     l10n_ve_is_ve_country = fields.Boolean(
         compute="_compute_l10n_ve_is_ve_country",
     )
     l10n_ve_dispatch_guide_enabled = fields.Boolean(
         related="company_id.l10n_ve_dispatch_guide_enabled",
         readonly=True,
+    )
+    l10n_ve_is_dispatch_guide = fields.Boolean(
+        string="Guía de despacho",
+        default=False,
+        copy=False,
+        tracking=True,
+        help="Active esta opción para emitir esta entrega como guía de despacho fiscal.",
+    )
+    l10n_ve_dispatch_journal_id = fields.Many2one(
+        "account.journal",
+        string="Diario guía de despacho",
+        check_company=True,
+        copy=False,
+        domain="[('type', '=', 'sale'), ('company_id', '=', company_id)]",
+        help="Diario fiscal para emitir la guía de despacho digital. Si se omite y existe un pedido de venta, se usa el diario del pedido.",
     )
     l10n_ve_internal_transfer_reason_id = fields.Many2one(
         "l10n_ve.stock.transfer.reason",
@@ -73,11 +81,6 @@ class StockPicking(models.Model):
         string="N° de control",
         copy=False,
         tracking=True,
-    )
-    l10n_ve_control_number_placeholder = fields.Char(
-        string="Próximo N° de control (previsto)",
-        compute="_compute_l10n_ve_control_number_placeholder",
-        readonly=True,
     )
     l10n_ve_show_control_number_ui = fields.Boolean(
         compute="_compute_l10n_ve_show_control_number_ui",
@@ -160,15 +163,32 @@ class StockPicking(models.Model):
             return False
         return True
 
-    @api.depends(
-        "move_ids",
-        "move_ids.invoice_line_ids",
-        "move_ids.invoice_line_ids.move_id",
-    )
-    def _compute_invoice_ids(self):
+    @api.constrains("l10n_ve_dispatch_journal_id")
+    def _check_l10n_ve_dispatch_journal_id(self):
         for picking in self:
-            amls = picking.move_ids.invoice_line_ids
-            picking.invoice_ids = amls.move_id
+            if (
+                picking.l10n_ve_dispatch_journal_id
+                and picking.l10n_ve_dispatch_journal_id.type != "sale"
+            ):
+                raise ValidationError(
+                    _("El diario de guía de despacho debe ser un diario de ventas.")
+                )
+
+    def _l10n_ve_get_dispatch_journal(self):
+        self.ensure_one()
+        return self.l10n_ve_dispatch_journal_id or (
+            self.sale_id.journal_id if self.sale_id else self.env["account.journal"]
+        )
+
+    def _l10n_ve_get_linked_invoices(self):
+        self.ensure_one()
+        invoices = self.move_ids.sale_line_id.invoice_lines.move_id
+        if not invoices and self.sale_id:
+            invoices = self.sale_id.invoice_ids
+        return invoices.filtered(
+            lambda move: move.company_id == self.company_id
+            and move.move_type in ("out_invoice", "out_refund")
+        )
 
     @api.depends("company_id.account_fiscal_country_id")
     def _compute_l10n_ve_is_ve_country(self):
@@ -295,7 +315,17 @@ class StockPicking(models.Model):
             if picking.company_id.account_fiscal_country_id.code != "VE":
                 continue
             if (
-                picking._l10n_ve_is_ve_outgoing_dispatch_guide_picking()
+                picking.picking_type_id.code == "outgoing"
+                and not picking._l10n_ve_is_ve_outgoing_dispatch_guide_picking()
+            ):
+                raise UserError(
+                    _(
+                        "Active la opción Guía de despacho en la entrega antes de "
+                        "imprimir la guía de despacho fiscal."
+                    )
+                )
+            if (
+                picking.picking_type_id.code == "outgoing"
                 and picking.state != "done"
             ):
                 raise UserError(
@@ -500,9 +530,6 @@ class StockPicking(models.Model):
     def _l10n_ve_dispatch_outgoing_moves_fully_invoiced(self):
         """True si las cantidades del albarán ya están cubiertas por facturas publicadas."""
         self.ensure_one()
-        Move = self.env["stock.move"]
-        if "invoice_line_ids" not in Move._fields:
-            return bool(self.invoice_ids)
         saw_product = False
         per_soline_qty = defaultdict(float)
         for move in self.move_ids:
@@ -533,20 +560,6 @@ class StockPicking(models.Model):
                 return False
         return True
 
-    def _l10n_ve_dispatch_requires_control_number(self):
-        self.ensure_one()
-        if not self.l10n_ve_dispatch_guide_enabled:
-            return False
-        if not self.l10n_ve_is_ve_country:
-            return False
-        if self.picking_type_id.code != "outgoing":
-            return False
-        if not self.sale_id:
-            return False
-        if self._l10n_ve_dispatch_outgoing_moves_fully_invoiced():
-            return False
-        return True
-
     def _l10n_ve_dispatch_guide_section(self):
         self.ensure_one()
         wh = self.picking_type_id.warehouse_id
@@ -554,80 +567,12 @@ class StockPicking(models.Model):
             return False
         return wh.l10n_ve_dispatch_guide_section_id
 
-    def _l10n_ve_assign_dispatch_control_number(self):
-        self.ensure_one()
-        wh = self.picking_type_id.warehouse_id
-        if wh and wh.company_id != self.company_id:
-            raise ValidationError(
-                _(
-                    "El almacén del tipo de operación debe pertenecer a la misma "
-                    "compañía que el albarán “%(picking)s”."
-                )
-                % {"picking": self.display_name}
-            )
-        section = self._l10n_ve_dispatch_guide_section()
-        if not section:
-            return
-        book = section.book_id
-        if section.company_id != self.company_id or book.company_id != self.company_id:
-            raise ValidationError(
-                _(
-                    "El tramo de guía de despacho debe pertenecer a la misma compañía "
-                    "que el albarán “%(picking)s”."
-                )
-                % {"picking": self.display_name}
-            )
-        with self.env.cr.savepoint():
-            formatted = book.l10n_ve_allocate_correlative(section, self)
-            self.write({"l10n_ve_control_number": formatted})
-
     @api.depends(
+        "l10n_ve_is_dispatch_guide",
         "l10n_ve_control_number",
         "l10n_ve_is_ve_country",
         "picking_type_id",
-        "sale_id",
-        "state",
-        "move_ids",
-        "move_ids.state",
-        "move_ids.quantity",
-        "move_ids.product_uom_qty",
-        "move_ids.sale_line_id",
-        "move_ids.product_id",
-        "invoice_ids",
-        "company_id",
         "company_id.l10n_ve_dispatch_guide_enabled",
-        "picking_type_id.warehouse_id.l10n_ve_dispatch_guide_section_id",
-        "sale_id.order_line.qty_invoiced_posted",
-        "sale_id.order_line.qty_delivered",
-    )
-    def _compute_l10n_ve_control_number_placeholder(self):
-        for picking in self:
-            picking.l10n_ve_control_number_placeholder = False
-            if (picking.l10n_ve_control_number or "").strip():
-                continue
-            if not picking._l10n_ve_dispatch_requires_control_number():
-                continue
-            section = picking._l10n_ve_dispatch_guide_section()
-            if not section:
-                continue
-            book = section.book_id
-            picking.l10n_ve_control_number_placeholder = (
-                book.l10n_ve_peek_next_formatted(section) or False
-            )
-
-    @api.depends(
-        "l10n_ve_control_number",
-        "l10n_ve_control_number_placeholder",
-        "l10n_ve_is_ve_country",
-        "picking_type_id",
-        "state",
-        "sale_id",
-        "move_ids",
-        "move_ids.state",
-        "company_id.l10n_ve_dispatch_guide_enabled",
-        "picking_type_id.warehouse_id.l10n_ve_dispatch_guide_section_id",
-        "sale_id.order_line.qty_invoiced_posted",
-        "sale_id.order_line.qty_delivered",
     )
     def _compute_l10n_ve_show_control_number_ui(self):
         for picking in self:
@@ -643,11 +588,10 @@ class StockPicking(models.Model):
             return False
         if self.picking_type_id.code == "internal":
             return False
-        if (self.l10n_ve_control_number or "").strip():
-            return True
-        if self.l10n_ve_control_number_placeholder:
-            return True
-        return False
+        return bool(
+            self.l10n_ve_is_dispatch_guide
+            or (self.l10n_ve_control_number or "").strip()
+        )
 
     def _l10n_ve_dispatch_guide_shows_company_header(self):
         self.ensure_one()
@@ -656,8 +600,6 @@ class StockPicking(models.Model):
         if self.picking_type_id.code != "outgoing" or not self.l10n_ve_is_ve_country:
             return False
         if (self.l10n_ve_control_number or "").strip():
-            return False
-        if self._l10n_ve_dispatch_requires_control_number():
             return False
         return True
 
@@ -681,6 +623,10 @@ class StockPicking(models.Model):
             self.l10n_ve_dispatch_guide_enabled
             and self.l10n_ve_is_ve_country
             and self.picking_type_id.code == "outgoing"
+            and (
+                self.l10n_ve_is_dispatch_guide
+                or bool((self.l10n_ve_control_number or "").strip())
+            )
         )
 
     def _l10n_ve_get_portal_pdf_report_xmlid(self):
@@ -699,14 +645,6 @@ class StockPicking(models.Model):
         self.ensure_one()
         return (self.sudo().l10n_ve_control_number or "").strip()
 
-    def _l10n_ve_will_assign_dispatch_control_number_on_validate(self):
-        self.ensure_one()
-        if (self.l10n_ve_control_number or "").strip():
-            return False
-        if not self._l10n_ve_dispatch_requires_control_number():
-            return False
-        return bool(self._l10n_ve_dispatch_guide_section())
-
     def action_l10n_ve_print_dispatch_guide(self):
         if any(not picking.l10n_ve_dispatch_guide_enabled for picking in self):
             return super(
@@ -718,41 +656,3 @@ class StockPicking(models.Model):
         return report.with_context(discard_logo_check=True).report_action(
             self, config=False
         )
-
-    def _action_open_dispatch_guide_validate_confirmation_wizard(self):
-        self.ensure_one()
-        return {
-            "name": _("Confirmar guía de despacho"),
-            "type": "ir.actions.act_window",
-            "res_model": "l10n_ve.stock.picking.validate.confirmation",
-            "view_mode": "form",
-            "target": "new",
-            "context": {
-                **self.env.context,
-                "default_picking_ids": [fields.Command.set(self.ids)],
-            },
-        }
-
-    def _pre_action_done_hook(self):
-        if not self.env.context.get("l10n_ve_dispatch_guide_validate_confirmed"):
-            pickings = self.filtered(
-                lambda picking: picking._l10n_ve_will_assign_dispatch_control_number_on_validate()
-            )
-            if pickings:
-                return pickings._action_open_dispatch_guide_validate_confirmation_wizard()
-        return super()._pre_action_done_hook()
-
-    def _action_done(self):
-        res = super()._action_done()
-        if self.env.context.get("install_mode"):
-            return res
-        for picking in self:
-            if not picking._l10n_ve_dispatch_requires_control_number():
-                continue
-            if picking.l10n_ve_control_number:
-                continue
-            section = picking._l10n_ve_dispatch_guide_section()
-            if not section:
-                continue
-            picking._l10n_ve_assign_dispatch_control_number()
-        return res

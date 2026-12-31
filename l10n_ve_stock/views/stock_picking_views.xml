@@ -12,10 +12,20 @@
             </xpath>
             <xpath expr="//field[@name='picking_type_id']" position="after">
                 <field
+                    name="l10n_ve_is_dispatch_guide"
+                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing'"
+                    readonly="state == 'cancel'"
+                />
+                <field
+                    name="l10n_ve_dispatch_journal_id"
+                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing' or (not l10n_ve_is_dispatch_guide and not l10n_ve_control_number)"
+                    readonly="state == 'cancel'"
+                />
+                <field
                     name="l10n_ve_internal_transfer_reason_id"
                     string="Motivo de traslado"
                     context="{'default_company_id': company_id}"
-                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or return_id or (picking_type_code not in ('internal', 'outgoing')) or (picking_type_code == 'outgoing' and sale_id)"
+                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or return_id or (picking_type_code not in ('internal', 'outgoing')) or (picking_type_code == 'outgoing' and (sale_id or (not l10n_ve_is_dispatch_guide and not l10n_ve_control_number)))"
                 />
             </xpath>
             <xpath
@@ -36,11 +46,11 @@
                 />
                 <field
                     name="l10n_ve_transport_partner_id"
-                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing'"
+                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing' or (not l10n_ve_is_dispatch_guide and not l10n_ve_control_number)"
                 />
                 <field
                     name="l10n_ve_fleet_vehicle_id"
-                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing'"
+                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing' or (not l10n_ve_is_dispatch_guide and not l10n_ve_control_number)"
                 />
             </xpath>
             <xpath
@@ -54,12 +64,6 @@
                     <label
                         for="l10n_ve_control_number"
                         class="text-danger"
-                        invisible="l10n_ve_control_number_placeholder and not l10n_ve_control_number"
-                    >N° Control:</label>
-                    <label
-                        for="l10n_ve_control_number_placeholder"
-                        class="text-danger"
-                        invisible="not l10n_ve_control_number_placeholder or l10n_ve_control_number"
                     >N° Control:</label>
                 </div>
                 <field
@@ -67,21 +71,14 @@
                     class="text-danger"
                     placeholder="00-00000000-0"
                     nolabel="1"
-                    invisible="not l10n_ve_show_control_number_ui or (l10n_ve_control_number_placeholder and not l10n_ve_control_number)"
-                    readonly="picking_type_code == 'outgoing' or state in ('done', 'cancel')"
-                />
-                <field
-                    name="l10n_ve_control_number_placeholder"
-                    class="text-danger fst-italic opacity-75"
-                    nolabel="1"
-                    readonly="1"
-                    invisible="not l10n_ve_show_control_number_ui or l10n_ve_control_number or not l10n_ve_control_number_placeholder"
+                    invisible="not l10n_ve_show_control_number_ui"
+                    readonly="state == 'cancel'"
                 />
             </xpath>
             <xpath expr="//field[@name='picking_properties']" position="before">
                 <group
                     string="Precios guía (sin pedido de venta)"
-                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing' or sale_id"
+                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing' or sale_id or (not l10n_ve_is_dispatch_guide and not l10n_ve_control_number)"
                 >
                     <field name="l10n_ve_dispatch_pricelist_id" />
                     <field name="l10n_ve_dispatch_currency_id" />
@@ -96,7 +93,7 @@
                     name="l10n_ve_dispatch_price_unit"
                     readonly="1"
                     optional="show"
-                    column_invisible="parent.picking_type_code != 'outgoing' or not parent.l10n_ve_is_ve_country or not parent.l10n_ve_dispatch_guide_enabled"
+                    column_invisible="parent.picking_type_code != 'outgoing' or not parent.l10n_ve_is_ve_country or not parent.l10n_ve_dispatch_guide_enabled or (not parent.l10n_ve_is_dispatch_guide and not parent.l10n_ve_control_number)"
                 />
             </xpath>
             <xpath expr="//header/button[@name='do_print_picking']" position="after">
@@ -105,7 +102,7 @@
                     string="Dispatch Guide"
                     type="object"
                     groups="stock.group_stock_user"
-                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing' or state != 'done'"
+                    invisible="not l10n_ve_dispatch_guide_enabled or not l10n_ve_is_ve_country or picking_type_code != 'outgoing' or state != 'done' or (not l10n_ve_is_dispatch_guide and not l10n_ve_control_number)"
                 />
             </xpath>
         </field>

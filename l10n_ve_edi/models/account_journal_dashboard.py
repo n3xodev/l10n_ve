@@ -52,6 +52,11 @@ class AccountJournal(models.Model):
                 ("state", "=", "done"),
                 ("picking_type_code", "=", "outgoing"),
                 ("l10n_ve_edi_send_state", "in", self._l10n_ve_edi_unsent_send_states()),
+                "|",
+                ("l10n_ve_is_dispatch_guide", "=", True),
+                "&",
+                ("l10n_ve_control_number", "!=", False),
+                ("l10n_ve_control_number", "!=", ""),
             ]
         )
         return pickings.filtered(lambda picking: picking._l10n_ve_edi_is_picking_target())

@@ -1290,23 +1290,11 @@ class AccountMove(models.Model):
 
     def _tfhka_get_dispatch_pickings_for_factura_guia(self):
         self.ensure_one()
-        pickings = self.picking_ids
-        if not pickings and self.invoice_origin:
-            sale = self.env["sale.order"].search(
-                [
-                    ("name", "=", self.invoice_origin),
-                    ("company_id", "=", self.company_id.id),
-                ],
-                limit=1,
-            )
-            if sale:
-                pickings = sale.picking_ids
+        pickings = self._l10n_ve_get_dispatch_guide_pickings()
         return pickings.filtered(
-            lambda picking: picking.state == "done"
-            and picking._l10n_ve_is_ve_outgoing_dispatch_guide_picking()
+            lambda picking: picking._l10n_ve_is_ve_outgoing_dispatch_guide_picking()
             and picking._l10n_ve_edi_dispatch_guide_qualifies_for_factura_guia()
-            and picking.sale_id
-            and picking.sale_id.journal_id == self.journal_id
+            and picking._l10n_ve_edi_get_dispatch_journal() == self.journal_id
         ).sorted("id")
 
     def _tfhka_build_factura_guia(self):
