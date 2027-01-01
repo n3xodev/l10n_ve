@@ -13,8 +13,7 @@ class StockWarehouse(models.Model):
         string="Tramo talonario (guía de despacho)",
         check_company=True,
         help=(
-            "Tramo del talonario SENIAT para el N° de control de guías de despacho "
-            "en albaranes de venta validados sin factura vinculada, para operaciones "
-            "de este almacén."
+            "Tramo del talonario preimpreso SENIAT utilizado como formato de papel "
+            "para las guías de despacho emitidas en operaciones de este almacén."
         ),
     )

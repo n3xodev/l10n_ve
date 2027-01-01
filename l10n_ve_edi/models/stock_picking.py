@@ -16,17 +16,19 @@ class StockPicking(models.Model):
         string="EDI Journal",
     )
 
-    @api.depends("company_id", "sale_id", "sale_id.journal_id")
+    @api.depends(
+        "company_id",
+        "l10n_ve_dispatch_journal_id",
+        "sale_id",
+        "sale_id.journal_id",
+    )
     def _compute_l10n_ve_edi_journal_id(self):
         for picking in self:
             picking.l10n_ve_edi_journal_id = picking._l10n_ve_edi_get_edi_journal()
 
     def _l10n_ve_edi_get_dispatch_journal(self):
         self.ensure_one()
-        sale = self.sale_id
-        if not sale:
-            return self.env["account.journal"]
-        return sale.journal_id
+        return self._l10n_ve_get_dispatch_journal()
 
     def _l10n_ve_edi_get_digital_emission_journal(self):
         self.ensure_one()
@@ -42,9 +44,9 @@ class StockPicking(models.Model):
 
     def _l10n_ve_edi_dispatch_guide_uses_digital(self):
         self.ensure_one()
-        if not self._l10n_ve_dispatch_requires_control_number():
-            return False
-        return bool(self._l10n_ve_edi_get_digital_emission_journal())
+        return self._l10n_ve_is_ve_outgoing_dispatch_guide_picking() and bool(
+            self._l10n_ve_edi_get_digital_emission_journal()
+        )
 
     def _l10n_ve_edi_dispatch_guide_qualifies_for_factura_guia(self):
         self.ensure_one()
@@ -76,18 +78,18 @@ class StockPicking(models.Model):
         "state",
         "picking_type_code",
         "l10n_ve_edi_send_state",
+        "l10n_ve_is_dispatch_guide",
+        "l10n_ve_control_number",
+        "l10n_ve_dispatch_journal_id",
+        "l10n_ve_dispatch_journal_id.l10n_ve_emission_medium",
+        "l10n_ve_dispatch_journal_id.l10n_ve_edi_provider",
         "company_id",
+        "company_id.account_fiscal_country_id",
+        "company_id.l10n_ve_dispatch_guide_enabled",
         "sale_id",
         "sale_id.journal_id",
         "sale_id.journal_id.l10n_ve_emission_medium",
         "sale_id.journal_id.l10n_ve_edi_provider",
-        "move_ids",
-        "move_ids.state",
-        "move_ids.quantity",
-        "move_ids.product_uom_qty",
-        "move_ids.sale_line_id",
-        "move_ids.product_id",
-        "invoice_ids",
     )
     def _compute_l10n_ve_edi_show_sent_document_actions(self):
         for picking in self:
@@ -128,18 +130,18 @@ class StockPicking(models.Model):
     @api.depends(
         "state",
         "picking_type_code",
+        "l10n_ve_is_dispatch_guide",
+        "l10n_ve_control_number",
+        "l10n_ve_dispatch_journal_id",
+        "l10n_ve_dispatch_journal_id.l10n_ve_emission_medium",
+        "l10n_ve_dispatch_journal_id.l10n_ve_edi_provider",
         "company_id",
+        "company_id.account_fiscal_country_id",
+        "company_id.l10n_ve_dispatch_guide_enabled",
         "sale_id",
         "sale_id.journal_id",
         "sale_id.journal_id.l10n_ve_emission_medium",
         "sale_id.journal_id.l10n_ve_edi_provider",
-        "move_ids",
-        "move_ids.state",
-        "move_ids.quantity",
-        "move_ids.product_uom_qty",
-        "move_ids.sale_line_id",
-        "move_ids.product_id",
-        "invoice_ids",
     )
     def _compute_l10n_ve_edi_show_tab(self):
         for picking in self:
@@ -237,10 +239,9 @@ class StockPicking(models.Model):
         if not self._l10n_ve_edi_dispatch_guide_uses_digital():
             raise UserError(
                 _(
-                    "Esta guia no aplica a facturacion digital. Solo se envian guias "
-                    "de despacho con numero de control (entrega parcial no facturada) "
-                    "cuando el diario de ventas del pedido esta en emision digital "
-                    "con proveedor EDI configurado."
+                    "Esta entrega no aplica a facturacion digital. Active la opcion "
+                    "Guia de despacho y configure un diario de ventas en emision "
+                    "digital con proveedor EDI."
                 )
             )
         provider = self._l10n_ve_edi_get_dispatch_edi_provider()
@@ -302,8 +303,8 @@ class StockPicking(models.Model):
             if not picking._l10n_ve_edi_is_picking_target():
                 raise UserError(
                     _(
-                        "Esta guia no aplica a facturacion digital o el diario de "
-                        "ventas del pedido no esta en emision digital con proveedor EDI."
+                        "Esta entrega no aplica a facturacion digital o el diario "
+                        "de guia de despacho no esta en emision digital con proveedor EDI."
                     )
                 )
             if picking.l10n_ve_edi_send_state == STATE_QUEUED:
@@ -407,51 +408,28 @@ class StockPicking(models.Model):
             return False
         return picking._run_job()
 
-    def _l10n_ve_assign_dispatch_control_number(self):
-        if any(picking._l10n_ve_edi_dispatch_guide_uses_digital() for picking in self):
-            digital_pickings = self.filtered(
-                lambda picking: picking._l10n_ve_edi_dispatch_guide_uses_digital()
-            )
-            others = self - digital_pickings
-            if others:
-                return super(StockPicking, others)._l10n_ve_assign_dispatch_control_number()
-            return
-        return super()._l10n_ve_assign_dispatch_control_number()
-
-    def _l10n_ve_will_assign_dispatch_control_number_on_validate(self):
-        self.ensure_one()
-        if self._l10n_ve_edi_dispatch_guide_uses_digital():
-            return False
-        return super()._l10n_ve_will_assign_dispatch_control_number_on_validate()
-
-    @api.depends(
-        "l10n_ve_control_number",
-        "l10n_ve_is_ve_country",
-        "picking_type_id",
-        "sale_id",
-        "state",
-        "move_ids",
-        "move_ids.state",
-        "move_ids.quantity",
-        "move_ids.product_uom_qty",
-        "move_ids.sale_line_id",
-        "move_ids.product_id",
-        "invoice_ids",
-        "company_id",
-        "sale_id.journal_id",
-        "sale_id.journal_id.l10n_ve_emission_medium",
-        "sale_id.journal_id.l10n_ve_edi_provider",
-        "picking_type_id.warehouse_id.l10n_ve_dispatch_guide_section_id",
-        "sale_id.order_line.qty_invoiced_posted",
-        "sale_id.order_line.qty_delivered",
-    )
-    def _compute_l10n_ve_control_number_placeholder(self):
-        digital_pickings = self.filtered(
-            lambda picking: picking._l10n_ve_edi_dispatch_guide_uses_digital()
-        )
-        super(StockPicking, self - digital_pickings)._compute_l10n_ve_control_number_placeholder()
-        for picking in digital_pickings:
-            picking.l10n_ve_control_number_placeholder = False
+    def write(self, vals):
+        locked_fields = {"l10n_ve_is_dispatch_guide", "l10n_ve_dispatch_journal_id"}
+        if locked_fields.intersection(vals):
+            for picking in self:
+                if picking.l10n_ve_edi_send_state not in (STATE_QUEUED, STATE_SENT):
+                    continue
+                if (
+                    "l10n_ve_is_dispatch_guide" in vals
+                    and bool(vals["l10n_ve_is_dispatch_guide"])
+                    != bool(picking.l10n_ve_is_dispatch_guide)
+                ) or (
+                    "l10n_ve_dispatch_journal_id" in vals
+                    and (vals["l10n_ve_dispatch_journal_id"] or False)
+                    != (picking.l10n_ve_dispatch_journal_id.id or False)
+                ):
+                    raise UserError(
+                        _(
+                            "No puede modificar la configuración fiscal de la guía de "
+                            "despacho una vez enviada o en cola en facturación digital."
+                        )
+                    )
+        return super().write(vals)
 
     def action_l10n_ve_print_dispatch_guide(self):
         blocked = self.filtered(

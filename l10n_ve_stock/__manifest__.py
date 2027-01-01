@@ -7,7 +7,7 @@
     "author": "andyengit, Anderson Armeya, Odoo Community Association (OCA)",
     "maintainer": "andyengit",
     "category": "Inventory/Localizations",
-    "version": "20.0.1.0.0",
+    "version": "20.0.2.0.0",
     "depends": [
         "base",
         "web",
@@ -18,11 +18,8 @@
         "account",
         "sale",
         "sale_stock",
-        "sale_stock_picking_invoice_link",
-        "stock_picking_invoice_link",
     ],
     "data": [
-        "wizard/l10n_ve_stock_picking_validate_confirmation_views.xml",
         "views/l10n_ve_stock_transfer_reason_views.xml",
         "views/res_config_settings_views.xml",
         "views/stock_warehouse_views.xml",
@@ -31,7 +28,6 @@
         "views/stock_picking_views.xml",
         "views/stock_picking_dispatch_guide_dashboard_views.xml",
         "views/sale_stock_portal_template.xml",
-        "views/report_delivery_inherit.xml",
         "report/report_dispatch_guide.xml",
         "report/stock_report_dispatch_actions.xml",
         "views/stock_report_actions.xml",

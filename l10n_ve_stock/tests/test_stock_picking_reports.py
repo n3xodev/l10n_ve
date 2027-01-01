@@ -26,6 +26,7 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
             taxes_id=[Command.set(self.tax_sale_a.ids)],
         )
         picking = self._prepare_outgoing_sale_picking(product, 1)
+        picking.l10n_ve_is_dispatch_guide = True
         for move in picking.move_ids:
             move.quantity = move.product_uom_qty
             move.picked = True
@@ -38,6 +39,19 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
         )
         self.assertIn(dispatch_report.id, valid_ids)
 
+    def test_normal_outgoing_picking_excludes_dispatch_guide_report(self):
+        picking = self._create_ve_sale_and_validate_delivery()
+        dispatch_report = self.env.ref(
+            "l10n_ve_stock.action_report_l10n_ve_dispatch_guide"
+        )
+        valid_ids = dispatch_report.get_valid_action_reports(
+            "stock.picking", picking.ids
+        )
+        self.assertNotIn(dispatch_report.id, valid_ids)
+        self.assertFalse(picking._l10n_ve_dispatch_guide_print_available())
+        with self.assertRaises(UserError):
+            picking.l10n_ve_dispatch_guide_report_check()
+
     def test_dispatch_guide_not_in_print_actions_before_delivery_done(self):
         product = self._create_product(
             name="Prod acciones print",
@@ -45,6 +59,7 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
             taxes_id=[Command.set(self.tax_sale_a.ids)],
         )
         picking = self._prepare_outgoing_sale_picking(product, 1)
+        picking.l10n_ve_is_dispatch_guide = True
         dispatch_report = self.env.ref(
             "l10n_ve_stock.action_report_l10n_ve_dispatch_guide"
         )
@@ -61,11 +76,13 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
             taxes_id=[Command.set(self.tax_sale_a.ids)],
         )
         picking = self._prepare_outgoing_sale_picking(product, 1)
+        picking.l10n_ve_is_dispatch_guide = True
         for move in picking.move_ids:
             move.quantity = move.product_uom_qty
             move.picked = True
         self._button_validate_through_wizards(picking)
         self.assertEqual(picking.state, "done")
+        self.assertTrue(picking._l10n_ve_dispatch_guide_print_available())
         action = picking.action_l10n_ve_print_dispatch_guide()
         self.assertEqual(
             action.get("report_name"),
@@ -90,32 +107,28 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
         action = picking.with_context(discard_logo_check=True).do_print_picking()
         self.assertEqual(action.get("report_name"), "stock.report_picking")
 
-    def test_delivery_report_does_not_duplicate_recipient_data(self):
+    def test_standard_delivery_report_has_no_dispatch_guide_override(self):
         combined_arch = self.env.ref(
             "stock.report_delivery_document"
         )._get_combined_arch()
         arch_text = etree.tostring(combined_arch, encoding="unicode")
 
-        self.assertNotIn("div_partner_name", arch_text)
-        self.assertNotIn("div_partner_rif", arch_text)
+        self.assertNotIn("GUIA DE DESPACHO - ", arch_text)
+        self.assertNotIn("Sin derecho a Crédito Fiscal", arch_text)
 
-    def test_delivery_report_uses_contact_or_parent_vat(self):
-        combined_arch = self.env.ref(
-            "stock.report_delivery_document"
-        )._get_combined_arch()
-        arch_text = etree.tostring(combined_arch, encoding="unicode")
-
-        self.assertIn("outgoing_delivery_vat", arch_text)
-        self.assertIn("delivery_contact.commercial_partner_id.vat", arch_text)
-
-    def test_delivery_report_uses_dispatch_guide_title(self):
-        combined_arch = self.env.ref(
-            "stock.report_delivery_document"
-        )._get_combined_arch()
-        arch_text = etree.tostring(combined_arch, encoding="unicode")
-
-        self.assertIn("GUIA DE DESPACHO - ", arch_text)
-        self.assertNotIn("Guía de Despacho: ", arch_text)
+    def test_portal_pdf_report_xmlid_normal_vs_dispatch_guide(self):
+        normal_picking = self._create_ve_sale_and_validate_delivery()
+        self.assertEqual(
+            normal_picking._l10n_ve_get_portal_pdf_report_xmlid(),
+            "stock.action_report_delivery",
+        )
+        dispatch_picking = self._create_ve_sale_and_validate_delivery(
+            is_dispatch_guide=True,
+        )
+        self.assertEqual(
+            dispatch_picking._l10n_ve_get_portal_pdf_report_xmlid(),
+            "l10n_ve_stock.action_report_l10n_ve_dispatch_guide",
+        )
 
     def test_portal_picking_control_number_display(self):
         product = self._create_product(
@@ -124,14 +137,20 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
             taxes_id=[Command.set(self.tax_sale_a.ids)],
         )
         picking = self._prepare_outgoing_sale_picking(product, 1)
+        picking.write(
+            {
+                "l10n_ve_is_dispatch_guide": True,
+                "l10n_ve_control_number": "01-40000020",
+            }
+        )
         for move in picking.move_ids:
             move.quantity = move.product_uom_qty
             move.picked = True
         self._button_validate_through_wizards(picking)
-        self.assertTrue(picking.l10n_ve_control_number)
+        self.assertEqual(picking.l10n_ve_control_number, "01-40000020")
         self.assertEqual(
             picking.l10n_ve_portal_control_number_display(),
-            picking.l10n_ve_control_number,
+            "01-40000020",
         )
 
     def test_portal_template_shows_control_number(self):
@@ -144,6 +163,12 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
         picking = order.picking_ids.filtered(
             lambda p: p.picking_type_id.code == "outgoing"
         )[:1]
+        picking.write(
+            {
+                "l10n_ve_is_dispatch_guide": True,
+                "l10n_ve_control_number": "01-40000021",
+            }
+        )
         for move in picking.move_ids:
             move.quantity = move.product_uom_qty
             move.picked = True
@@ -269,6 +294,7 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
             taxes_id=[Command.set(self.tax_sale_a.ids)],
         )
         picking = self._prepare_outgoing_sale_picking(product, 1)
+        picking.l10n_ve_is_dispatch_guide = True
         with self.assertRaises(UserError):
             picking.action_l10n_ve_print_dispatch_guide()
 
@@ -343,7 +369,10 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
         self.assertTrue(picking._l10n_ve_dispatch_guide_shows_company_header())
 
     def test_dispatch_guide_hides_company_header_with_control_number(self):
-        picking = self._create_ve_sale_and_validate_delivery()
+        picking = self._create_ve_sale_and_validate_delivery(
+            is_dispatch_guide=True,
+            control_number="01-40000030",
+        )
         self.assertTrue(picking.l10n_ve_control_number)
         self.assertFalse(picking._l10n_ve_dispatch_guide_shows_company_header())
 
@@ -366,7 +395,10 @@ class TestL10nVeStockPickingReports(TestL10nVeStockDispatchGuide):
         self.assertEqual(paperformat.margin_top, 7)
 
     def test_dispatch_guide_paperformat_uses_book_when_has_talonario(self):
-        picking = self._create_ve_sale_and_validate_delivery()
+        picking = self._create_ve_sale_and_validate_delivery(
+            is_dispatch_guide=True,
+            control_number="01-40000031",
+        )
         section = picking._l10n_ve_dispatch_guide_section()
         self.assertTrue(section)
         book = section.book_id

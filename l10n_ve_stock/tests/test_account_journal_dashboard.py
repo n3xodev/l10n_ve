@@ -8,8 +8,11 @@ from odoo.addons.l10n_ve_stock.tests.test_stock_picking_dispatch_guide import (
 @tagged("post_install", "-at_install")
 class TestL10nVeSeniatInvoiceDashboardDispatch(TestL10nVeStockDispatchGuide):
     def test_dashboard_shows_unfactured_dispatch_guides(self):
-        picking = self._create_ve_sale_and_validate_delivery()
-        self.assertTrue(picking.l10n_ve_control_number)
+        picking = self._create_ve_sale_and_validate_delivery(
+            is_dispatch_guide=True,
+            control_number="01-40000010",
+        )
+        self.assertEqual(picking.l10n_ve_control_number, "01-40000010")
 
         data = self.env["account.journal"].get_l10n_ve_invoice_dashboard()
         self.assertTrue(data["visible"])
@@ -49,11 +52,14 @@ class TestL10nVeSeniatInvoiceDashboardDispatch(TestL10nVeStockDispatchGuide):
         self.assertTrue(picking.l10n_ve_dispatch_guide_time)
         self.assertTrue(picking.l10n_ve_dispatch_guide_user_id)
 
+        invoice = picking.sale_id._create_invoices()
+        invoice.action_post()
+        dispatch_guides, _available = self.env[
+            "account.journal"
+        ]._l10n_ve_seniat_unfactured_dispatch_guides(self.env.company)
+        self.assertNotIn(picking, dispatch_guides)
+
     def test_dashboard_excludes_deliveries_without_control_number(self):
-        warehouse = self.env["stock.warehouse"].search(
-            [("company_id", "=", self.env.company.id)], limit=1
-        )
-        warehouse.l10n_ve_dispatch_guide_section_id = False
         picking = self._create_ve_sale_and_validate_delivery()
         self.assertFalse((picking.l10n_ve_control_number or "").strip())
 

@@ -1,7 +1,7 @@
 {
     "name": "Venezuela EDI Facturacion Digital",
     "summary": "Base para facturacion digital Venezuela (validaciones, payload y flujo)",
-    "version": "20.0.1.0.0",
+    "version": "20.0.2.0.0",
     "category": "Accounting/Localizations",
     "author": "andyengit",
     "maintainer": "andyengit",

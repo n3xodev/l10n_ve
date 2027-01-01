@@ -16,9 +16,9 @@
                     <strong>RIF: </strong>
                     <span t-field="company.vat" />
                 </div>
-                <div class="mb-1" t-if="company.company_registry">
-                    <strong>N° Registro / Información fiscal: </strong>
-                    <span t-field="company.company_registry" />
+                <div class="mb-1" t-if="not company.is_company_details_empty">
+                    <strong>Información fiscal: </strong>
+                    <span t-field="company.company_details" />
                 </div>
                 <div class="mb-1">
                     <span

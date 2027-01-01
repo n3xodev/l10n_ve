@@ -38,9 +38,20 @@ class StockPicking(models.Model):
     @api.depends(
         "l10n_ve_edi_response_json",
         "l10n_ve_edi_send_state",
+        "l10n_ve_is_dispatch_guide",
+        "l10n_ve_control_number",
+        "l10n_ve_dispatch_journal_id",
+        "l10n_ve_dispatch_journal_id.l10n_ve_emission_medium",
+        "l10n_ve_dispatch_journal_id.l10n_ve_edi_provider",
         "state",
         "picking_type_code",
         "company_id",
+        "company_id.account_fiscal_country_id",
+        "company_id.l10n_ve_dispatch_guide_enabled",
+        "sale_id",
+        "sale_id.journal_id",
+        "sale_id.journal_id.l10n_ve_emission_medium",
+        "sale_id.journal_id.l10n_ve_edi_provider",
     )
     def _compute_l10n_ve_edi_tfhka_sent_actions(self):
         for picking in self:
@@ -70,7 +81,9 @@ class StockPicking(models.Model):
     def _l10n_ve_edi_tfhka_dispatch_guide_has_edi_history(self):
         self.ensure_one()
         return (
-            self._l10n_ve_is_ve_outgoing_dispatch_guide_picking()
+            self.l10n_ve_dispatch_guide_enabled
+            and self.l10n_ve_is_ve_country
+            and self.picking_type_id.code == "outgoing"
             and self.l10n_ve_edi_send_state in ("sent", "failed", "queued")
             and self._l10n_ve_edi_get_dispatch_edi_provider() == "tfhka"
         )
@@ -79,18 +92,18 @@ class StockPicking(models.Model):
         "state",
         "picking_type_code",
         "l10n_ve_edi_send_state",
+        "l10n_ve_is_dispatch_guide",
+        "l10n_ve_control_number",
+        "l10n_ve_dispatch_journal_id",
+        "l10n_ve_dispatch_journal_id.l10n_ve_emission_medium",
+        "l10n_ve_dispatch_journal_id.l10n_ve_edi_provider",
         "company_id",
+        "company_id.account_fiscal_country_id",
+        "company_id.l10n_ve_dispatch_guide_enabled",
         "sale_id",
         "sale_id.journal_id",
         "sale_id.journal_id.l10n_ve_emission_medium",
         "sale_id.journal_id.l10n_ve_edi_provider",
-        "move_ids",
-        "move_ids.state",
-        "move_ids.quantity",
-        "move_ids.product_uom_qty",
-        "move_ids.sale_line_id",
-        "move_ids.product_id",
-        "invoice_ids",
     )
     def _compute_l10n_ve_edi_show_tab(self):
         for picking in self:
@@ -579,7 +592,9 @@ class StockPicking(models.Model):
         self.ensure_one()
         rows = []
         if invoices is None:
-            invoices = self.invoice_ids.filtered(
+            # stock.group_stock_user lacks account.move read ACLs; only same-company
+            # fiscal reference numbers (tipoDocumento, serie, numeroDocumento) are read.
+            invoices = self.sudo()._l10n_ve_get_linked_invoices().filtered(
                 lambda move: move.state == "posted"
                 and move.move_type == "out_invoice"
                 and move.l10n_ve_edi_send_state == "sent"

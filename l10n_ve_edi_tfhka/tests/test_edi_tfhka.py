@@ -190,3 +190,143 @@ class TestL10nVeEdiTfhka(L10nVeSeniatCommon):
             "".join(delivery_nodes[0].itertext())
             + str(combined.xpath("//div[@name='delivery_details']//@t-if")),
         )
+
+    def test_dispatch_guide_opt_in_payload_with_sale_and_factura_guia(self):
+        self.partner_a.write({"phone": "+58 212 5550101"})
+        product = self._create_product(
+            name="TFHKA Dispatch Sale Item",
+            is_storable=True,
+            list_price=50.0,
+            taxes_id=[Command.set([self.company_data["default_tax_sale"].id])],
+        )
+        so = self.env["sale.order"].create(
+            {
+                "partner_id": self.partner_a.id,
+                "journal_id": self.digital_journal.id,
+                "order_line": [
+                    Command.create(
+                        {
+                            "product_id": product.id,
+                            "product_uom_qty": 2.0,
+                            "price_unit": 50.0,
+                        }
+                    )
+                ],
+            }
+        )
+        so.action_confirm()
+        picking = so.picking_ids.filtered(
+            lambda p: p.picking_type_id.code == "outgoing"
+        )[:1]
+        self.assertTrue(picking)
+        picking.action_assign()
+        picking.move_ids.quantity = 2.0
+        picking.move_ids.picked = True
+        picking.button_validate()
+        self.assertEqual(picking.state, "done")
+
+        # Normal validated delivery is not an EDI dispatch guide target.
+        self.assertFalse(picking.l10n_ve_edi_show_tab)
+        unsent = self.env["account.journal"]._l10n_ve_edi_unsent_dispatch_guides(
+            self.env.company
+        )
+        self.assertNotIn(picking, unsent)
+
+        # Opting in enables digital dispatch guide EDI via sale_id.journal_id.
+        picking.l10n_ve_is_dispatch_guide = True
+        self.assertEqual(picking.l10n_ve_edi_journal_id, self.digital_journal)
+        self.assertTrue(picking.l10n_ve_edi_show_tab)
+        unsent_after = self.env[
+            "account.journal"
+        ]._l10n_ve_edi_unsent_dispatch_guides(self.env.company)
+        self.assertIn(picking, unsent_after)
+
+        payload = picking._build_payload_to_send()
+        doc = payload["documentoElectronico"]
+        ident = doc["encabezado"]["identificacionDocumento"]
+        self.assertEqual(ident["tipoDocumento"], "04")
+        self.assertEqual(ident["tipoTransaccion"], "04")
+        self.assertEqual(len(doc["detallesItems"]), 1)
+        self.assertEqual(doc["guiaDespacho"]["esGuiaDespacho"], "1")
+
+        # Simulate sent dispatch guide and verify bidirectional facturaGuia resolution.
+        picking.write(
+            {
+                "l10n_ve_control_number": "00-00004001",
+                "l10n_ve_edi_send_state": "sent",
+            }
+        )
+        invoice = so._create_invoices()
+        invoice.action_post()
+        self.assertEqual(
+            invoice._tfhka_get_dispatch_pickings_for_factura_guia(),
+            picking,
+        )
+        inv_factura_guia = invoice._tfhka_build_factura_guia()
+        self.assertEqual(len(inv_factura_guia), 1)
+        self.assertEqual(inv_factura_guia[0]["tipoDocumento"], "04")
+        self.assertEqual(
+            inv_factura_guia[0]["numeroDocumento"],
+            picking._tfhka_get_document_number_for_reference(),
+        )
+
+        invoice.write({"l10n_ve_edi_send_state": "sent"})
+        self.env.invalidate_all()
+        pick_factura_guia = picking.with_user(self.stock_user)._tfhka_build_factura_guia()
+        self.assertEqual(len(pick_factura_guia), 1)
+        self.assertEqual(pick_factura_guia[0]["tipoDocumento"], "01")
+        self.assertEqual(
+            pick_factura_guia[0]["numeroDocumento"],
+            invoice._tfhka_get_document_number(),
+        )
+
+    def test_dispatch_guide_opt_in_payload_without_sale_order(self):
+        self.partner_a.write({"phone": "+58 212 5550102"})
+        warehouse = self.env["stock.warehouse"].search(
+            [("company_id", "=", self.env.company.id)], limit=1
+        )
+        product = self._create_product(
+            name="TFHKA Standalone Dispatch Item",
+            is_storable=True,
+            list_price=40.0,
+            taxes_id=[Command.set([self.company_data["default_tax_sale"].id])],
+        )
+        picking = self.env["stock.picking"].create(
+            {
+                "picking_type_id": warehouse.out_type_id.id,
+                "location_id": warehouse.lot_stock_id.id,
+                "location_dest_id": self.env.ref("stock.stock_location_customers").id,
+                "partner_id": self.partner_a.id,
+                "l10n_ve_is_dispatch_guide": True,
+                "l10n_ve_dispatch_journal_id": self.digital_journal.id,
+                "l10n_ve_dispatch_currency_id": self.env.company.currency_id.id,
+                "move_ids": [
+                    Command.create(
+                        {
+                            "product_id": product.id,
+                            "product_uom_qty": 3.0,
+                            "uom_id": product.uom_id.id,
+                            "location_id": warehouse.lot_stock_id.id,
+                            "location_dest_id": self.env.ref(
+                                "stock.stock_location_customers"
+                            ).id,
+                        }
+                    )
+                ],
+            }
+        )
+        picking.action_confirm()
+        picking.action_assign()
+        picking.move_ids.quantity = 3.0
+        picking.move_ids.picked = True
+        picking.button_validate()
+
+        self.assertFalse(picking.sale_id)
+        self.assertEqual(picking.l10n_ve_edi_journal_id, self.digital_journal)
+        self.assertTrue(picking.l10n_ve_edi_show_tab)
+        payload = picking._build_payload_to_send()
+        doc = payload["documentoElectronico"]
+        self.assertEqual(doc["encabezado"]["identificacionDocumento"]["tipoDocumento"], "04")
+        self.assertEqual(len(doc["detallesItems"]), 1)
+        self.assertEqual(doc["guiaDespacho"]["esGuiaDespacho"], "1")
+        self.assertIsNone(doc["encabezado"].get("facturaGuia"))

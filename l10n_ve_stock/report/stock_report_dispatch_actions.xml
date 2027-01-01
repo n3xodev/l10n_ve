@@ -48,6 +48,6 @@
         />
         <field
             name="domain"
-        >[('picking_type_code', '=', 'outgoing'), ('company_id.account_fiscal_country_id.code', '=', 'VE'), ('state', '=', 'done')]</field>
+        >[('picking_type_code', '=', 'outgoing'), ('company_id.account_fiscal_country_id.code', '=', 'VE'), ('company_id.l10n_ve_dispatch_guide_enabled', '=', True), ('state', '=', 'done'), '|', ('l10n_ve_is_dispatch_guide', '=', True), '&amp;', ('l10n_ve_control_number', '!=', False), ('l10n_ve_control_number', '!=', '')]</field>
     </record>
 </odoo>
