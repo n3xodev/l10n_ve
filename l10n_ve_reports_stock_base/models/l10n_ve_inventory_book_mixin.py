@@ -1,7 +1,8 @@
 # Part of Odoo. See LICENSE file for full copyright and licensing details.
 
 from collections import defaultdict
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from odoo import fields, models
 from odoo.fields import Domain
@@ -49,23 +50,17 @@ class L10nVeInventoryBookMixin(models.AbstractModel):
                 return product.product_tmpl_id.cost_currency_id
         return self.env.company.currency_id
 
-    def _convert_to_display_currency(
-        self, value, source_currency, options, date=None
-    ):
+    def _convert_to_display_currency(self, value, source_currency, options, date=None):
         display_currency_id = options.get("display_currency_id")
         if not display_currency_id or source_currency.id == display_currency_id:
             return value, source_currency
         display_currency = self._l10n_ve_get_display_currency(options)
         if not date:
-            currency_rate_date_type = options.get(
-                "currency_rate_date_type", "current"
-            )
+            currency_rate_date_type = options.get("currency_rate_date_type", "current")
             if currency_rate_date_type == "manual":
                 date = options.get("currency_rate_date") or fields.Date.today()
             elif currency_rate_date_type == "document":
-                date = (
-                    options.get("date", {}).get("date_to") or fields.Date.today()
-                )
+                date = options.get("date", {}).get("date_to") or fields.Date.today()
             else:
                 date = fields.Date.today()
         if isinstance(date, str):
@@ -78,75 +73,102 @@ class L10nVeInventoryBookMixin(models.AbstractModel):
         except Exception:
             return value, source_currency
 
-    def _get_product_data(self, warehouses, date_from, date_to, company_currency):
-        stock_location_ids = []
+    def _get_report_timezone(self, warehouses=None):
+        tz_name = self.env.context.get("tz") or self.env.user.tz
+        if not tz_name and warehouses:
+            tz_name = warehouses.company_id[:1].partner_id.tz
+        if not tz_name:
+            tz_name = self.env.company.partner_id.tz or "America/Caracas"
+        try:
+            ZoneInfo(tz_name)
+        except ZoneInfoNotFoundError:
+            tz_name = "America/Caracas"
+        return tz_name
+
+    def _get_inventory_book_location_sets(self, warehouses, include_transit=True):
+        Location = self.env["stock.location"].with_context(active_test=False)
+        stock_location_ids = set()
+        retiros_location_ids = set()
+        autoconsumos_location_ids = set()
+
         for wh in warehouses:
-            if wh.lot_stock_id and wh.lot_stock_id.parent_path:
-                stock_locs = self.env["stock.location"].search(
+            root_loc = wh.view_location_id or wh.lot_stock_id
+            if root_loc:
+                wh_locs = Location.search(
                     [
-                        "|",
-                        ("id", "=", wh.lot_stock_id.id),
-                        (
-                            "parent_path",
-                            "like",
-                            wh.lot_stock_id.parent_path + "%",
-                        ),
+                        ("id", "child_of", root_loc.id),
+                        ("usage", "=", "internal"),
                     ]
                 )
-                stock_location_ids.extend(stock_locs.ids)
-            elif wh.lot_stock_id:
-                stock_location_ids.append(wh.lot_stock_id.id)
-
-        retiros_location_ids = []
-        autoconsumos_location_ids = []
-        for wh in warehouses:
+                stock_location_ids.update(wh_locs.ids)
             if wh.l10n_ve_location_retiros_id:
-                loc = wh.l10n_ve_location_retiros_id
-                if loc.parent_path:
-                    retiros_locs = self.env["stock.location"].search(
-                        [
-                            "|",
-                            ("id", "=", loc.id),
-                            ("parent_path", "like", loc.parent_path + "%"),
-                        ]
-                    )
-                    retiros_location_ids.extend(retiros_locs.ids)
-                else:
-                    retiros_location_ids.append(loc.id)
+                retiros_locs = Location.search(
+                    [("id", "child_of", wh.l10n_ve_location_retiros_id.id)]
+                )
+                retiros_location_ids.update(retiros_locs.ids)
             if wh.l10n_ve_location_autoconsumos_id:
-                loc = wh.l10n_ve_location_autoconsumos_id
-                if loc.parent_path:
-                    autoconsumos_locs = self.env["stock.location"].search(
-                        [
-                            "|",
-                            ("id", "=", loc.id),
-                            ("parent_path", "like", loc.parent_path + "%"),
-                        ]
-                    )
-                    autoconsumos_location_ids.extend(autoconsumos_locs.ids)
-                else:
-                    autoconsumos_location_ids.append(loc.id)
+                autoconsumos_locs = Location.search(
+                    [("id", "child_of", wh.l10n_ve_location_autoconsumos_id.id)]
+                )
+                autoconsumos_location_ids.update(autoconsumos_locs.ids)
+
+        if include_transit and warehouses.company_id:
+            transit_locs = Location.search(
+                [
+                    ("usage", "=", "transit"),
+                    ("company_id", "in", warehouses.company_id.ids),
+                ]
+            )
+            stock_location_ids.update(transit_locs.ids)
+
+        stock_location_ids -= retiros_location_ids | autoconsumos_location_ids
+        return stock_location_ids, retiros_location_ids, autoconsumos_location_ids
+
+    def _get_product_data(
+        self, warehouses, date_from, date_to, company_currency, include_transit=True
+    ):
+        if isinstance(date_from, str):
+            date_from = fields.Date.from_string(date_from)
+        if isinstance(date_to, str):
+            date_to = fields.Date.from_string(date_to)
+
+        (
+            stock_location_ids,
+            retiros_location_ids,
+            autoconsumos_location_ids,
+        ) = self._get_inventory_book_location_sets(
+            warehouses, include_transit=include_transit
+        )
+
+        tz_name = self._get_report_timezone(warehouses)
+        tz_self = self.with_context(tz=tz_name)
+        local_end = datetime.combine(
+            date_to + timedelta(days=1),
+            time.min,
+            tzinfo=ZoneInfo(tz_name),
+        )
+        date_to_end = local_end.astimezone(timezone.utc).replace(tzinfo=None)
 
         Move = self.env["stock.move"].with_context(active_test=False)
-        date_to_end = date_to + timedelta(days=1)
         move_domain = [
             ("state", "=", "done"),
             ("product_id.is_storable", "=", True),
             ("date", "<", fields.Datetime.to_string(date_to_end)),
         ]
         if stock_location_ids:
+            stock_location_list = list(stock_location_ids)
             move_domain = Domain.AND(
                 [
                     move_domain,
                     [
                         "|",
-                        ("location_id", "in", stock_location_ids),
-                        ("location_dest_id", "in", stock_location_ids),
+                        ("location_id", "in", stock_location_list),
+                        ("location_dest_id", "in", stock_location_list),
                     ],
                 ]
             )
 
-        moves = Move.search(move_domain)
+        moves = Move.search(move_domain) if stock_location_ids else Move.browse()
         product_ids = moves.mapped("product_id").ids
         products = (
             self.env["product.product"]
@@ -189,11 +211,8 @@ class L10nVeInventoryBookMixin(models.AbstractModel):
             to_retiros = move.location_dest_id.id in retiros_location_ids
             to_autoconsumos = move.location_dest_id.id in autoconsumos_location_ids
 
-            move_date = move.date
-            if hasattr(move_date, "date"):
-                move_date = move_date.date()
-            elif isinstance(move_date, str):
-                move_date = fields.Date.from_string(move_date)
+            move_dt = fields.Datetime.to_datetime(move.date)
+            move_date = fields.Datetime.context_timestamp(tz_self, move_dt).date()
 
             if move_date < date_from:
                 if to_stock and not from_stock:
@@ -247,8 +266,13 @@ class L10nVeInventoryBookMixin(models.AbstractModel):
             return lines
 
         company_currency = self.env.company.currency_id
+        include_transit = not bool(options.get("warehouse_ids"))
         product_data = self._get_product_data(
-            warehouses, date_from, date_to, company_currency
+            warehouses,
+            date_from,
+            date_to,
+            company_currency,
+            include_transit=include_transit,
         )
 
         totals = {
